@@ -1,0 +1,1604 @@
+---
+title: "Bike Sharing Demand Analysis — Task 1: R Code and Data Analysis"
+subtitle: "Capital Bikeshare, Washington D.C. (2011–2012)"
+author:
+  - "Sana Khan | Student Number: 2239157"
+  - "Module: ACCA7022 | Module Lecturer: Aliyu Sambo"
+  - "MSc Data and Artificial Intelligence | University of Wales Trinity Saint David (UWTSD)"
+date: "23 October 2026"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: false
+    theme: cerulean
+    highlight: tango
+    df_print: kable
+  word_document:
+    toc: true
+    toc_depth: 3
+    df_print: kable
+---
+
+```{r setup-knitr, include = FALSE}
+# Global chunk options: show code, hide package start-up messages and
+# warnings, and use one consistent figure size.
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 9, fig.height = 5.5, fig.align = if (knitr::is_html_output()) "center" else "default",
+                      dpi = 120)
+```
+
+# Script header
+
+```{r script-header, eval = FALSE}
+################################################################################
+#  TITLE          : Bike Sharing Demand Analysis — Task 1: R Code and Data Analysis
+#  SUBTITLE       : Capital Bikeshare, Washington D.C. (2011–2012)
+#
+#  AUTHOR         : Sana Khan
+#  STUDENT NUMBER : 2239157
+#  MODULE CODE    : ACCA7022
+#  MODULE LECTURER: Aliyu Sambo
+#  PROGRAMME      : MSc Data and Artificial Intelligence
+#  INSTITUTION    : University of Wales Trinity Saint David (UWTSD)
+#  ASSESSMENT     : Task 1 – R Code and Data Analysis (80 marks)
+#  DATE           : 23 October 2026
+#  FILE NAME      : bike_sharing_analysis.r  (R Markdown version: bike_sharing_analysis.Rmd)
+#
+#  DATASET
+#    Name     : Bike Sharing Dataset (hourly file: hour.csv)
+#    Source   : UCI Machine Learning Repository
+#               https://archive.ics.uci.edu/ml/datasets/Bike+Sharing+Dataset
+#    Citation : Fanaee-T, H. and Gama, J. (2014) [1]
+#    Size     : 17,379 hourly records x 17 columns (the brief quotes 17,389)
+#    Coverage : Capital Bikeshare, Washington D.C., 1 Jan 2011 – 31 Dec 2012
+#
+#  PURPOSE
+#    Analyse how bike rental demand varies with weather, time and calendar
+#    factors, and test whether demand differs between day types and seasons.
+#
+#  STRUCTURE
+#    0. Set-up: packages, plot style, statistical helpers, test framework
+#    A. Import, inspect and prepare the dataset              (12 marks)
+#    B. Exploratory data analysis and visualisation          (17 marks)
+#    C. Correlation analysis: cnt vs temp, atemp, hum, windspeed (15 marks)
+#    D. Two-group comparison: working vs non-working days    (17 marks)
+#    E. Multi-group comparison: the four seasons             (19 marks)
+#
+#  HOW TO RUN
+#    1. Put hour.csv in the same folder as this script (or any sub-folder).
+#       If it is not found, the script downloads it from UCI automatically.
+#    2. Run the whole file top to bottom (RStudio / Posit Cloud: Source).
+#
+#  OUTPUTS
+#    All results print to the console; all 18 plots are shown on screen and
+#    saved as 300-dpi PNG files in the ./outputs/ folder.
+#
+#  REPRODUCIBILITY
+#    - Missing packages are installed automatically (ggplot2, dplyr, tidyr,
+#      corrplot, scales); all statistical tests use base R only.
+#    - A fixed random seed (2239157) makes the jitter and bootstrap identical
+#      on every run.
+#    - sessionInfo() at the end records the R and package versions used.
+#
+#  REFERENCES : IEEE style, listed at the end of the script and cited as [n].
+################################################################################
+```
+
+**What this is:** the full title block of the analysis, in the same form as the header of `bike_sharing_analysis.r`. It records the author, module, dataset, structure, how to run the file and how it stays reproducible. The chunk is shown but not run (`eval = FALSE`) because it contains comments only.
+
+# Introduction
+
+This document analyses hourly bike rental demand from the Capital Bikeshare system in Washington D.C. for 2011 and 2012, using the UCI Bike Sharing Dataset [1]. Every code chunk is followed by a short explanation of **what the code does** and **what the result means**.
+
+The analysis has five parts:
+
+- **A.** Import, inspect and prepare the data
+- **B.** Explore demand with visualisations
+- **C.** Correlation between demand and weather
+- **D.** Two-group test: working days vs non-working days
+- **E.** Multi-group test: the four seasons
+
+**How to run this file**
+
+1. Download the dataset zip from <https://archive.ics.uci.edu/ml/datasets/Bike+Sharing+Dataset> and unzip it.
+2. Put **`hour.csv`** in the same folder as this `.Rmd` file. If it isn't found there or in a sub-folder, the file downloads it from UCI automatically (internet needed).
+3. In RStudio or Posit Cloud, click **Knit**. Any missing packages are installed automatically, and every plot is also saved as a PNG in an `outputs/` folder.
+
+The hourly file has 17,379 rows. The brief quotes 17,389, which appears to be a typo.
+
+---
+
+# 0. Set-up
+
+## 0.1 Packages and options
+
+```{r packages}
+# Packages used and why:
+#   ggplot2  - layered, well-labelled graphics
+#   dplyr    - readable data aggregation (daily totals, group summaries)
+#   tidyr    - reshaping data to long format for faceted plots
+#   corrplot - correlation heatmap (Section C)
+#   scales   - comma-formatted axis labels
+required_packages <- c("ggplot2", "dplyr", "tidyr", "corrplot", "scales")
+
+for (pkg in required_packages) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    install.packages(pkg, repos = "https://cloud.r-project.org")
+  }
+  suppressPackageStartupMessages(library(pkg, character.only = TRUE))
+}
+
+set.seed(2239157)                  # reproducible jitter in plots
+options(scipen = 999, digits = 4)  # avoid scientific notation in output
+
+OUTPUT_DIR <- "outputs"
+if (!dir.exists(OUTPUT_DIR)) dir.create(OUTPUT_DIR)
+```
+
+## 0.1b Locate (or download) the dataset
+
+```{r locate-data}
+# Find hour.csv: first in this folder, then anywhere in the sub-folders
+# (e.g. inside an unzipped "Bike-Sharing-Dataset" folder). If it is not
+# found, download the official zip from the UCI repository and unzip it.
+find_hour_csv <- function() {
+  if (file.exists("hour.csv")) return("hour.csv")
+  hits <- list.files(".", pattern = "^hour\\.csv$", recursive = TRUE,
+                     full.names = TRUE, ignore.case = TRUE)
+  if (length(hits) > 0) return(hits[1])
+  return(NA_character_)
+}
+
+DATA_FILE <- find_hour_csv()
+
+if (is.na(DATA_FILE)) {
+  message("hour.csv not found locally - downloading from UCI...")
+  uci_url  <- "https://archive.ics.uci.edu/static/public/275/bike+sharing+dataset.zip"
+  zip_file <- "bike_sharing_dataset.zip"
+  download.file(uci_url, zip_file, mode = "wb")
+  unzip(zip_file, files = "hour.csv", exdir = ".")
+  DATA_FILE <- find_hour_csv()
+}
+
+if (is.na(DATA_FILE)) stop("Could not find or download hour.csv - please place it next to this .Rmd file.")
+cat("Using data file:", normalizePath(DATA_FILE), "\n")
+```
+
+**What this code does:** it finds the dataset automatically, so the file runs without manual set-up. It first looks for `hour.csv` next to this `.Rmd`, then in any sub-folder (for example, an unzipped `Bike-Sharing-Dataset` folder). If the file can't be found, it downloads the official zip from the UCI repository [1] and extracts `hour.csv`. The printed line shows exactly which file was used.
+
+**What this code does:** it loads the five packages the analysis needs and installs any that are missing, so the file runs on a new computer without manual steps. `set.seed()` fixes the random "jitter" used in some plots, so the plots look identical every time. It also names the data file and creates an `outputs` folder for the saved plots.
+
+Only light packages are used. Levene's test, Hedges' g, omega-squared and the Games-Howell test are written in base R in Section 0.3. Packages such as `car` depend on `RcppEigen`, which has to be compiled from source on servers like Posit Cloud, and that compilation can fail when memory is limited.
+
+## 0.2 Plot style and helper functions
+
+```{r style}
+# Two-colour palette: blue (main) + orange (contrast). Blue and orange stay
+# distinguishable for the common forms of colour-blindness, and the same
+# category always has the same colour in every plot [4], [9]:
+#   working day = blue, non-working day = orange
+#   registered  = blue, casual          = orange
+#   seasons: cold = blues (Winter, Spring), warm = oranges (Summer, Autumn)
+col_main   <- "#1F4E79"   # dark blue   - main series
+col_light  <- "#8FB8DE"   # light blue  - secondary / fills
+col_accent <- "#E07B39"   # orange      - contrast series
+col_pale   <- "#F6C49E"   # pale orange - secondary contrast
+col_grey   <- "#8C8C8C"   # neutral     - reference lines, non-significant
+season_cols <- c("Winter" = "#1F4E79", "Spring" = "#8FB8DE",
+                 "Summer" = "#E07B39", "Autumn" = "#F6C49E")
+daytype_cols <- c("Non-working day" = col_accent, "Working day" = col_main)
+user_cols    <- c("casual" = col_accent, "registered" = col_main)
+data_caption <- "Data: UCI Bike Sharing Dataset, Capital Bikeshare 2011-2012 [1]"
+
+# Clean, readable theme: larger text, title aligned to the plot edge, only
+# light horizontal gridlines, legend on top so it is read before the data.
+theme_set(theme_minimal(base_size = 13) +
+            theme(plot.title.position = "plot",
+                  plot.title    = element_text(face = "bold", size = 15, colour = col_main),
+                  plot.subtitle = element_text(colour = "grey35", margin = margin(b = 8)),
+                  plot.caption  = element_text(colour = "grey50", size = 9, hjust = 0),
+                  axis.title    = element_text(colour = "grey25"),
+                  axis.text     = element_text(colour = "grey25"),
+                  panel.grid.minor   = element_blank(),
+                  panel.grid.major.x = element_blank(),
+                  panel.grid.major.y = element_line(colour = "grey90"),
+                  strip.text    = element_text(face = "bold", colour = col_main, size = 12),
+                  legend.position = "top", legend.justification = "left",
+                  legend.title  = element_text(face = "bold"),
+                  plot.margin   = margin(12, 16, 10, 12)))
+
+# Square-root colour scale for density (2-D bin) plots; works on old and
+# new ggplot2 versions (the argument was renamed in ggplot2 3.5.0).
+density_fill <- function(name = "Hours") {
+  args <- list(low = "#EAF2FA", high = col_main, name = name, labels = scales::comma,
+               guide = guide_colourbar(barwidth = unit(6, "cm"), barheight = unit(0.4, "cm")))
+  args[[if (utils::packageVersion("ggplot2") >= "3.5.0") "transform" else "trans"]] <- "sqrt"
+  do.call(scale_fill_gradient, args)
+}
+
+# Show a plot and also save it as a high-resolution PNG (with data caption)
+show_and_save <- function(plot_obj, file_name, width = 9, height = 5.5) {
+  plot_obj <- plot_obj + labs(caption = data_caption)
+  print(plot_obj)
+  ggsave(file.path(OUTPUT_DIR, file_name), plot_obj,
+         width = width, height = height, dpi = 300, bg = "white")
+}
+```
+
+**What this code does:** it sets one two-colour scheme (blue and orange) and one clean plot theme for the whole report, so every chart is consistent and easy to read. Blue and orange stay distinguishable for the most common types of colour-blindness, and each category keeps the same colour everywhere, as Midway [4] recommends. Crameri et al. [9] show that red–green pairs and rainbow scales mislead many readers, which is why a blue–orange pairing is used instead: working days and registered users are always blue, non-working days and casual users always orange, and the cold seasons are blue while the warm seasons are orange. The theme uses larger text, light horizontal gridlines only, and a data-source caption on every plot. The `show_and_save()` helper displays each plot in the report and saves a copy to the `outputs` folder.
+
+## 0.3 Statistical helper functions (base R)
+
+```{r helpers}
+# Levene's test, median-centred (Brown-Forsythe version):
+# a one-way ANOVA on each value's absolute distance from its group median.
+levene_test <- function(y, group) {
+  group   <- droplevels(as.factor(group))
+  abs_dev <- abs(y - ave(y, group, FUN = median))
+  fit     <- summary(aov(abs_dev ~ group))[[1]]
+  data.frame(F_value = fit[["F value"]][1],
+             df1 = fit[["Df"]][1], df2 = fit[["Df"]][2],
+             p_value = fit[["Pr(>F)"]][1])
+}
+
+# Hedges' g: standardised mean difference (group2 - group1) using the pooled
+# SD, with the small-sample correction J and an approximate 95% CI [16].
+hedges_g <- function(y, group) {
+  group <- droplevels(as.factor(group))
+  x1 <- y[group == levels(group)[1]]; x2 <- y[group == levels(group)[2]]
+  n1 <- length(x1); n2 <- length(x2)
+  sd_pooled <- sqrt(((n1 - 1) * var(x1) + (n2 - 1) * var(x2)) / (n1 + n2 - 2))
+  J  <- 1 - 3 / (4 * (n1 + n2) - 9)
+  g  <- J * (mean(x2) - mean(x1)) / sd_pooled
+  se <- sqrt((n1 + n2) / (n1 * n2) + g^2 / (2 * (n1 + n2)))
+  data.frame(comparison = paste(levels(group)[2], "minus", levels(group)[1]),
+             hedges_g = g, ci_lower = g - 1.96 * se, ci_upper = g + 1.96 * se)
+}
+
+# Eta-squared and omega-squared from a one-way aov() model [7]
+anova_effect_sizes <- function(aov_model) {
+  tab <- summary(aov_model)[[1]]
+  ss_between <- tab[["Sum Sq"]][1]; ss_within <- tab[["Sum Sq"]][2]
+  df_between <- tab[["Df"]][1];     ms_within <- tab[["Mean Sq"]][2]
+  ss_total   <- ss_between + ss_within
+  data.frame(eta_squared   = ss_between / ss_total,
+             omega_squared = (ss_between - df_between * ms_within) /
+                             (ss_total + ms_within))
+}
+
+# Games-Howell post-hoc test: pairwise comparisons that do NOT assume
+# equal variances or equal group sizes.
+games_howell <- function(y, group, conf_level = 0.95) {
+  group <- droplevels(as.factor(group))
+  lv <- levels(group); k <- length(lv)
+  m <- tapply(y, group, mean); v <- tapply(y, group, var); n <- tapply(y, group, length)
+  pairs <- combn(lv, 2)
+  out <- lapply(seq_len(ncol(pairs)), function(i) {
+    a <- pairs[1, i]; b <- pairs[2, i]
+    diff <- m[[b]] - m[[a]]
+    se   <- sqrt(v[[a]] / n[[a]] + v[[b]] / n[[b]])
+    df   <- (v[[a]] / n[[a]] + v[[b]] / n[[b]])^2 /
+            ((v[[a]] / n[[a]])^2 / (n[[a]] - 1) + (v[[b]] / n[[b]])^2 / (n[[b]] - 1))
+    t_val <- diff / se
+    p_val <- ptukey(abs(t_val) * sqrt(2), nmeans = k, df = df, lower.tail = FALSE)
+    crit  <- qtukey(conf_level, nmeans = k, df = df) / sqrt(2)
+    data.frame(group1 = a, group2 = b, mean_diff = diff,
+               ci_lower = diff - crit * se, ci_upper = diff + crit * se,
+               t = t_val, df = df, p_adj = p_val,
+               significant = ifelse(p_val < 0.05, "yes", "no"))
+  })
+  do.call(rbind, out)
+}
+
+# Newey-West (HAC) standard errors [17] for an lm() model: valid when consecutive
+# days are autocorrelated. Lag rule: floor(4 * (n/100)^(2/9)). Data must be
+# sorted by date before fitting.
+newey_west <- function(model, L = NULL) {
+  X <- model.matrix(model); e <- resid(model); n <- nrow(X)
+  if (is.null(L)) L <- floor(4 * (n / 100)^(2 / 9))
+  u <- X * e
+  S <- crossprod(u)
+  for (l in seq_len(L)) {
+    w <- 1 - l / (L + 1)                                  # Bartlett weight
+    G <- crossprod(u[(l + 1):n, , drop = FALSE], u[1:(n - l), , drop = FALSE])
+    S <- S + w * (G + t(G))
+  }
+  XtX_inv <- solve(crossprod(X))
+  V <- XtX_inv %*% S %*% XtX_inv
+  list(vcov = V, lag = L,
+       table = data.frame(term = colnames(X), estimate = coef(model),
+                          nw_se = sqrt(diag(V)),
+                          t = coef(model) / sqrt(diag(V)),
+                          p_value = 2 * pt(abs(coef(model) / sqrt(diag(V))),
+                                           df = n - ncol(X), lower.tail = FALSE),
+                          row.names = NULL))
+}
+
+# Partial correlation of cnt with a variable after removing the effect of
+# control variables (e.g. hour of day): correlate the residuals of both.
+partial_cor <- function(data, var, controls) {
+  f_y <- as.formula(paste("cnt ~", paste(controls, collapse = " + ")))
+  f_x <- as.formula(paste(var, "~", paste(controls, collapse = " + ")))
+  cor(resid(lm(f_y, data = data)), resid(lm(f_x, data = data)))
+}
+```
+
+**What this code does:** it defines six small statistical tools used in Sections C, D and E.
+
+- **`levene_test()`** checks whether groups have similar spread (variance). It measures how far each day is from its group's median and tests whether those distances differ between groups. Using the median makes the test reliable for skewed data.
+- **`hedges_g()`** measures how big a difference is in standard-deviation units, so the size of the effect can be judged, not only its p-value. Brydges [16] gives empirical benchmarks of 0.15 (small), 0.40 (medium) and 0.75 (large), so values below 0.15 are negligible.
+- **`anova_effect_sizes()`** reports what share of the total variation is explained by the grouping. Omega-squared is preferred because eta-squared slightly overestimates it [7].
+- **`games_howell()`** compares every pair of groups after a significant ANOVA. It allows for unequal variances and unequal group sizes, and it adjusts the p-values for the number of comparisons made.
+- **`newey_west()`** gives Newey-West standard errors [17] that stay valid when consecutive days are similar (autocorrelation). Ordinary standard errors assume every day is independent, which makes p-values too optimistic for time-series data.
+- **`partial_cor()`** measures the link between rentals and a weather variable after removing the effect of other variables, such as hour of day. This tests whether a correlation is really about weather or is driven by something else.
+
+## 0.4 Test selection framework
+
+Every statistical test in Sections C–E is chosen with the module's **summary table of common tests** and its **decision flowchart** [15], applied to the actual assumption-check results rather than chosen by habit.
+
+```{r framework, fig.width = 10, fig.height = 5}
+# The module's summary table of common tests (ACCA7022 lecture, [15]),
+# with a column showing how each row is used in this analysis.
+test_framework <- data.frame(
+  Objective      = c("Compare 2 groups", "Compare >2 groups", "Paired samples",
+                     "Correlation", "Association (categorical)"),
+  Parametric     = c("t-test", "ANOVA", "Paired t-test",
+                     "Pearson correlation", "Chi-square test"),
+  Non_parametric = c("Mann-Whitney U test", "Kruskal-Wallis test", "Wilcoxon signed-rank",
+                     "Spearman correlation", "Fisher's exact test"),
+  Used_in_this_analysis = c(
+    "Section D: Welch's t-test (main) + Mann-Whitney U (check)",
+    "Section E: Welch's ANOVA + Games-Howell (main) + Kruskal-Wallis (check)",
+    "Not needed: working and non-working days are different days (independent)",
+    "Section C: Pearson (main) + Spearman (check)",
+    "Not needed: the outcome (cnt) is quantitative, not categorical"),
+  stringsAsFactors = FALSE)
+
+# select_test(): follows the module's decision flowchart
+#   predictor type -> outcome type -> comparison of means -> number of groups
+# and extends it with one extra step taught in the literature: when group
+# variances differ, use the Welch version of the parametric test [12].
+#   objective   : "two_groups", "multi_groups" or "correlation"
+#   n_per_group : group sizes (n >= 30 in every group -> CLT makes the
+#                 parametric test robust to moderate non-normality)
+#   normal      : TRUE if the normality check is passed
+#   equal_var   : TRUE if Levene's test is not significant
+select_test <- function(objective, n_per_group = NULL, normal = NA,
+                        equal_var = NA, skewness = NA) {
+  large_n       <- !is.null(n_per_group) && min(n_per_group) >= 30
+  parametric_ok <- isTRUE(normal) || large_n
+  route <- switch(objective,
+    two_groups = list(
+      path    = "Predictor categorical -> outcome quantitative -> compare means -> two groups",
+      main    = if (!parametric_ok) "Mann-Whitney U test" else
+                  if (isTRUE(equal_var)) "Student's t-test" else "Welch's t-test",
+      check   = if (parametric_ok) "Mann-Whitney U test" else "none",
+      posthoc = "not needed (only two groups)"),
+    multi_groups = list(
+      path    = "Predictor categorical -> outcome quantitative -> compare means -> more than two groups -> one outcome",
+      main    = if (!parametric_ok) "Kruskal-Wallis test" else
+                  if (isTRUE(equal_var)) "One-way ANOVA" else "Welch's one-way ANOVA",
+      check   = if (parametric_ok) "Kruskal-Wallis test" else "none",
+      posthoc = if (!parametric_ok) "Pairwise Wilcoxon (Holm-adjusted)" else
+                  if (isTRUE(equal_var)) "Tukey HSD" else "Games-Howell"),
+    correlation = list(
+      path    = "Predictor quantitative -> outcome quantitative -> one predictor",
+      main    = "Pearson correlation",
+      check   = "Spearman correlation",
+      posthoc = "not applicable"),
+    stop("objective must be 'two_groups', 'multi_groups' or 'correlation'"))
+  route$reason <- if (objective == "correlation") {
+    sprintf(paste0("cnt skewness = %.2f%s, so the rank-based Spearman coefficient ",
+                   "is reported alongside Pearson; similar values = robust result."),
+            skewness, if (abs(skewness) > 1) " (strongly skewed)" else "")
+  } else {
+    sprintf(paste0("Normality check %s; smallest group n = %d%s; variances %s."),
+            if (isTRUE(normal)) "passed" else "not passed",
+            min(n_per_group),
+            if (large_n) " (>= 30, so the CLT protects the parametric test)" else "",
+            if (isTRUE(equal_var)) "equal (Levene p >= 0.05)" else "unequal (Levene p < 0.05)")
+  }
+  route
+}
+
+print_route <- function(route, label) {
+  cat("\n---- Test selection:", label, "----\n")
+  cat("Flowchart path  :", route$path, "\n")
+  cat("Why             :", route$reason, "\n")
+  cat("Main test       :", route$main, "\n")
+  cat("Robustness check:", route$check, "\n")
+  cat("Post-hoc        :", route$posthoc, "\n")
+}
+
+knitr::kable(test_framework, col.names = c("Objective", "Parametric", "Non-parametric", "Used in this analysis"),
+             caption = "Module summary table of common tests and how each row is used")
+
+# Visual summary: which cells of the module table this analysis uses
+framework_long <- data.frame(
+  Objective = rep(test_framework$Objective, 2),
+  Family    = rep(c("Parametric", "Non-parametric"), each = 5),
+  Test      = c(test_framework$Parametric, test_framework$Non_parametric),
+  Role      = c("Main test", "Main test", "Not needed", "Main test", "Not needed",
+                "Robustness check", "Robustness check", "Not needed",
+                "Robustness check", "Not needed"))
+framework_long$Test[framework_long$Test == "t-test"] <- "t-test (Welch version)"
+framework_long$Test[framework_long$Test == "ANOVA"]  <- "ANOVA (Welch version)"
+framework_long$Objective <- factor(framework_long$Objective, levels = rev(test_framework$Objective))
+framework_long$Family    <- factor(framework_long$Family, levels = c("Parametric", "Non-parametric"))
+framework_long$Role      <- factor(framework_long$Role,
+                                   levels = c("Main test", "Robustness check", "Not needed"))
+
+plot_framework <- ggplot(framework_long, aes(Family, Objective, fill = Role)) +
+  geom_tile(colour = "white", linewidth = 2) +
+  geom_text(aes(label = Test, colour = Role == "Not needed"), size = 4.2,
+            fontface = "bold", show.legend = FALSE) +
+  scale_fill_manual(values = c("Main test" = col_main, "Robustness check" = col_accent,
+                               "Not needed" = "grey92"), name = NULL) +
+  scale_colour_manual(values = c("FALSE" = "white", "TRUE" = "grey45")) +
+  scale_x_discrete(position = "top") +
+  labs(title = "0. Test selection framework applied in this analysis",
+       subtitle = "Module summary table of common tests [15]: main tests and robustness checks used",
+       x = NULL, y = NULL) +
+  theme(panel.grid = element_blank(), axis.text = element_text(size = 12, face = "bold"))
+show_and_save(plot_framework, "00_test_selection_framework.png", width = 10, height = 5)
+```
+
+**What this code does:** it stores the module's summary table of common tests and adds a column showing where each test is used here. It then defines two tools:
+
+- **`select_test()`** follows the module flowchart: predictor type → outcome type → comparison of means → number of groups. It then applies the assumption results: if every group has at least 30 observations, the Central Limit Theorem makes the parametric test robust to moderate non-normality. It also adds one step from the literature: when group variances differ, it picks the **Welch** version of the parametric test [6], [12]. It returns the main test, a non-parametric robustness check, and the post-hoc test.
+- **`print_route()`** prints that decision, so the reasoning is visible in the output.
+
+**What it shows:** the plot marks the cells of the module table used in this analysis. Blue cells are main tests and orange cells are robustness checks. Paired tests are not needed, because working and non-working days are different days (independent groups), and the chi-square/Fisher tests are not needed because rental counts are quantitative, not categorical. Using a parametric test with its non-parametric partner as a check means each conclusion is tested two ways.
+
+---
+
+# A. Import, Inspect and Prepare the Dataset
+
+## A1. Import with headers
+
+```{r import}
+# stringsAsFactors = FALSE so that factor conversion is done deliberately
+# (and documented) in step A5, rather than silently on import.
+bikeData <- read.csv(DATA_FILE, header = TRUE, stringsAsFactors = FALSE)
+```
+
+**What this code does:** it reads `hour.csv` into a data frame called **`bikeData`**, as the brief requires. `header = TRUE` tells R that the first row holds the column names. Text columns are kept as plain text for now, so every conversion to a category happens on purpose in step A5.
+
+## A2. First rows, dimensions and structure
+
+```{r inspect}
+head(bikeData)
+
+dim(bikeData)
+cat("Number of hourly records:", nrow(bikeData),
+    "| Number of variables:", ncol(bikeData), "\n")
+
+str(bikeData)
+```
+
+**What this code does:** `head()` shows the first six rows, `dim()` gives the number of rows and columns, and `str()` lists every column with its data type.
+
+**What it shows:** there are **`r nrow(bikeData)`** hourly records and **`r ncol(bikeData)`** columns. All the categorical columns (season, month, hour, weather and so on) are stored as integers, so R would treat them as numbers unless they are converted. The weather columns (`temp`, `atemp`, `hum`, `windspeed`) are decimals between 0 and 1, because the data owners normalised them [1].
+
+## A3. Data quality checks
+
+```{r quality}
+colSums(is.na(bikeData))                       # missing values per column
+cat("Duplicate rows:", sum(duplicated(bikeData)), "\n")
+
+# cnt should always equal casual + registered users
+cat("Rows where cnt != casual + registered:",
+    sum(bikeData$cnt != bikeData$casual + bikeData$registered), "\n")
+
+# 731 days x 24 hours would give 17,544 rows
+cat("Expected hourly rows:", 731 * 24,
+    "| Missing hour-slots:", 731 * 24 - nrow(bikeData), "\n")
+```
+
+**What this code does:** it checks for missing values, duplicate rows, and whether `cnt` always equals `casual + registered`. It also compares the actual number of rows with the number expected for 731 full days.
+
+**What it shows:** there are no missing values, no duplicates, and the totals add up correctly. **`r 731*24 - nrow(bikeData)`** hour-slots have no record at all (for example, system outages or hours with zero rentals). For that reason, daily totals are later built by adding up the hours that do exist.
+
+## A4. Convert the date and check the season coding
+
+```{r season-check}
+bikeData$dteday <- as.Date(bikeData$dteday)
+
+table(season_code = bikeData$season, month = bikeData$mnth)
+```
+
+**What this code does:** it converts the date column into a proper `Date` type and cross-tabulates the season code against the month.
+
+**What it shows:** the UCI readme says season 1 = spring, but the table shows that code 1 covers late December to mid-March, which is **winter**. The seasons follow the astronomical calendar (they change on the solstices and equinoxes). The labels are therefore assigned from the months actually observed: 1 = Winter, 2 = Spring, 3 = Summer, 4 = Autumn. This keeps the interpretation in Sections B and E correct.
+
+## A5. Convert categorical variables to factors
+
+```{r factors}
+bikeData <- bikeData %>%
+  mutate(
+    season     = factor(season, levels = 1:4,
+                        labels = c("Winter", "Spring", "Summer", "Autumn")),
+    yr         = factor(yr, levels = 0:1, labels = c("2011", "2012")),
+    mnth       = factor(mnth, levels = 1:12, labels = month.abb),
+    hr         = factor(hr, levels = 0:23),
+    holiday    = factor(holiday, levels = 0:1, labels = c("No", "Yes")),
+    weekday    = factor(weekday, levels = 0:6,
+                        labels = c("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")),
+    workingday = factor(workingday, levels = 0:1,
+                        labels = c("Non-working day", "Working day")),
+    weathersit = factor(weathersit, levels = 1:4,
+                        labels = c("Clear / partly cloudy", "Mist / cloudy",
+                                   "Light rain / snow", "Heavy rain / snow"))
+  )
+```
+
+**What this code does:** it turns eight integer-coded columns into **factors** (categories with readable labels).
+
+**Why these variables are factors:** the numbers in these columns are labels, not measurements. Left as numbers, R would treat "season 4" as four times "season 1", and it would fit a single straight-line trend across hours or months.
+
+- **season, weathersit:** distinct categories.
+- **yr:** 0/1 just means 2011/2012. It is a year label, not a count.
+- **mnth, hr, weekday:** these repeat in cycles. Hour 23 is next to hour 0, so a straight numeric scale is misleading.
+- **holiday, workingday:** yes/no indicators.
+
+As factors, plots show them as separate groups with clear names, and statistical tests use them correctly as group labels.
+
+## A6. Convert weather variables back to real units
+
+```{r real-units}
+# UCI normalisation [1]: temp = t/41, atemp = t/50, hum = h/100, windspeed = w/67
+bikeData <- bikeData %>%
+  mutate(temp_c   = temp * 41,
+         atemp_c  = atemp * 50,
+         hum_pct  = hum * 100,
+         wind_kmh = windspeed * 67)
+
+str(bikeData)
+table(bikeData$weathersit)
+table(bikeData$workingday)
+```
+
+**What this code does:** it creates new columns in real units (°C, %, km/h) using the scaling factors published with the dataset [1]. The originals are kept. The real units are used only to make plot axes and explanations readable. Correlations are not affected, because rescaling by a constant does not change them.
+
+**What it shows:** the structure now lists the factors correctly. Note that "Heavy rain / snow" has only **3** hours of data, which is too few for reliable conclusions, so that group is interpreted with caution.
+
+## A7. Descriptive statistics
+
+```{r descriptives}
+num_vars <- c("cnt", "casual", "registered", "temp_c", "atemp_c", "hum_pct", "wind_kmh")
+
+skewness_value <- function(x) {          # moment-based sample skewness
+  x <- x[!is.na(x)]
+  mean((x - mean(x))^3) / sd(x)^3
+}
+
+descriptive_table <- data.frame(
+  variable = num_vars,
+  n        = sapply(bikeData[num_vars], function(x) sum(!is.na(x))),
+  mean     = sapply(bikeData[num_vars], mean),
+  sd       = sapply(bikeData[num_vars], sd),
+  min      = sapply(bikeData[num_vars], min),
+  q1       = sapply(bikeData[num_vars], quantile, 0.25),
+  median   = sapply(bikeData[num_vars], median),
+  q3       = sapply(bikeData[num_vars], quantile, 0.75),
+  max      = sapply(bikeData[num_vars], max),
+  skewness = sapply(bikeData[num_vars], skewness_value),
+  row.names = NULL
+)
+knitr::kable(descriptive_table, digits = 2,
+             caption = "Descriptive statistics (hourly level)")
+```
+
+**What this code does:** for each key numeric variable, it calculates the count, mean, standard deviation, minimum, quartiles, median, maximum and skewness, and shows them in one table.
+
+**What it shows:** hourly rentals (`cnt`) have a mean of about **`r round(mean(bikeData$cnt))`** but a median of only **`r median(bikeData$cnt)`**, with a skewness of about **`r round(skewness_value(bikeData$cnt), 2)`**. That means the data are **right-skewed**: most hours are quiet, and a few rush hours are very busy. This affects two later decisions: reporting Spearman alongside Pearson correlations (Section C), and testing on **daily totals** (Sections D and E). Temperature, humidity and wind are roughly symmetric.
+
+## A8. Build a daily-level dataset
+
+```{r daily}
+dailyData <- bikeData %>%
+  group_by(dteday) %>%
+  summarise(season     = first(season),
+            yr         = first(yr),
+            mnth       = first(mnth),
+            weekday    = first(weekday),
+            workingday = first(workingday),
+            holiday    = first(holiday),
+            temp_c     = mean(temp_c),
+            hum_pct    = mean(hum_pct),
+            wind_kmh   = mean(wind_kmh),
+            casual     = sum(casual),
+            registered = sum(registered),
+            cnt        = sum(cnt),
+            hours_recorded = n(),
+            .groups = "drop")
+
+dim(dailyData)
+summary(dailyData$cnt)
+```
+
+**What this code does:** it adds up the hours within each date to give **one total per day** (731 days). Weather values are averaged across the day, and rental counts are summed.
+
+**Why:** Sections D and E ask about **total** rentals. Hours on the same day are not independent, because they share the same weather and calendar context. Treating 17,379 hours as separate observations would inflate the sample size and make almost any difference look "significant". One total per day is the correct unit for those tests. Daily totals range from **`r min(dailyData$cnt)`** to **`r format(max(dailyData$cnt), big.mark=",")`** rentals, with a median of **`r format(median(dailyData$cnt), big.mark=",")`**.
+
+---
+
+# B. Exploratory Data Analysis and Visualisation
+
+Four plots relate rental demand to **time of day and day type**, **date and season**, **weather situation**, and **temperature**.
+
+## B1. Hourly demand profile: working vs non-working days
+
+```{r b1}
+hourly_profile <- bikeData %>%
+  group_by(workingday, hr) %>%
+  summarise(mean_cnt = mean(cnt), .groups = "drop") %>%
+  mutate(hour = as.numeric(as.character(hr)))
+
+hourly_profile %>% group_by(workingday) %>% slice_max(mean_cnt, n = 3)
+
+plot_b1 <- ggplot(hourly_profile, aes(hour, mean_cnt, colour = workingday)) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 1.8) +
+  scale_colour_manual(values = daytype_cols) +
+  scale_x_continuous(breaks = seq(0, 23, 2)) +
+  annotate("label", x = c(8, 17.5, 13), y = c(505, 555, 400),
+           label = c("Morning commute 08:00", "Evening commute 17:00-18:00", "Weekend midday peak"),
+           colour = c(col_main, col_main, col_accent), size = 3.6, label.size = 0, fill = "white") +
+  labs(title = "B1. Average hourly rentals: working vs non-working days",
+       subtitle = "Working days show twin commuter peaks; non-working days show a single midday peak",
+       x = "Hour of day (0-23)", y = "Mean rentals per hour", colour = NULL)
+show_and_save(plot_b1, "B1_hourly_profile_by_daytype.png")
+```
+
+**What this code does:** it works out the average rentals for each hour (0–23), separately for working and non-working days, and plots them as two lines.
+
+**Why a line plot:** hour is an ordered time variable, and a line joining the hourly averages shows the shape of the daily cycle more clearly than bars. Drawing both lines on one chart makes the two day types easy to compare [4].
+
+**Pattern:** working days have two sharp peaks, at **08:00** and **17:00–18:00** (the morning and evening commute), with a dip in between. Non-working days have one broad peak, from about 11:00 to 17:00.
+
+**Interpretation:** on working days the system is used mainly for commuting, and at weekends and on holidays mainly for leisure. This agrees with Eren and Uz [2], who identify time of day and day type as core drivers of bike-sharing demand, and with Kim [8], who found in Seoul that long-term pass holders ride mainly to commute while one-day and short-term pass users ride mainly for leisure. **In practice:** bikes should be redistributed before 07:00 and around 15:00–16:00 on working days, while late morning matters most at weekends.
+
+## B2. Daily demand over time
+
+```{r b2, fig.width = 10}
+plot_b2 <- ggplot(dailyData, aes(dteday, cnt)) +
+  geom_line(colour = col_light, alpha = 0.9) +
+  geom_smooth(method = "loess", span = 0.25, se = FALSE,
+              colour = col_main, linewidth = 1.2, formula = y ~ x) +
+  scale_y_continuous(labels = scales::comma) +
+  scale_x_date(date_breaks = "3 months", date_labels = "%b %Y") +
+  labs(title = "B2. Daily total rentals, 2011-2012",
+       subtitle = "Light line = daily total; dark line = LOESS trend",
+       x = "Date", y = "Total rentals per day")
+show_and_save(plot_b2, "B2_daily_rentals_timeseries.png", width = 10)
+
+yearly_summary <- dailyData %>% group_by(yr) %>%
+  summarise(mean_daily = mean(cnt), total = sum(cnt), .groups = "drop")
+yearly_summary
+growth_pct <- 100 * (yearly_summary$mean_daily[2] / yearly_summary$mean_daily[1] - 1)
+```
+
+**What this code does:** it plots every daily total as a light line, and adds a LOESS smoothed trend (dark line) to separate the long-term pattern from day-to-day noise. It also compares average daily rentals in 2011 and 2012.
+
+**Why a time-series line plot:** it is the standard way to show trend and seasonality over a continuous date axis [4].
+
+**Pattern:** demand follows a clear yearly cycle. It is low in January and February, rises through spring to a summer and early-autumn plateau, then falls in winter. On top of that cycle there is strong growth: average daily rentals rose by **`r round(growth_pct, 1)`%** from 2011 to 2012. Sudden one-day drops also appear. For example, 29 October 2012, the day Hurricane Sandy reached the area, had only `r dailyData$cnt[dailyData$dteday == as.Date("2012-10-29")]` rentals.
+
+**Interpretation:** demand is both **seasonal** and **growing**. The growth reflects a young system expanding (more stations and members). Each season contains both years, so this growth has to be kept in mind in Section E.
+
+## B3. Rentals by weather situation
+
+```{r b3}
+weather_summary <- bikeData %>% group_by(weathersit) %>%
+  summarise(n_hours = n(), mean_cnt = mean(cnt), median_cnt = median(cnt),
+            .groups = "drop")
+weather_summary
+
+plot_b3 <- ggplot(bikeData, aes(weathersit, cnt)) +
+  geom_boxplot(fill = col_light, colour = col_main, alpha = 0.7, width = 0.6,
+               outlier.alpha = 0.15, outlier.size = 0.8) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3.5,
+               fill = col_accent, colour = "white") +
+  geom_text(data = weather_summary,
+            aes(x = weathersit, y = -40, label = paste0("n = ", n_hours)),
+            size = 3.3, colour = "grey30") +
+  labs(title = "B3. Hourly rentals by weather situation",
+       subtitle = "Box = IQR, line = median, diamond = mean",
+       x = "Weather situation", y = "Rentals per hour")
+show_and_save(plot_b3, "B3_rentals_by_weather_boxplot.png")
+```
+
+**What this code does:** it summarises hourly rentals for each weather type and draws a boxplot for each. The orange diamond marks the mean, and the label under each box gives the number of hours.
+
+**Why a boxplot:** weather type is a category and hourly rentals are skewed. A boxplot shows the median, the spread and the outliers, which a bar of means would hide [4].
+
+**Pattern:** rentals fall as the weather gets worse. Mist or cloud has only a small effect, but light rain or snow sharply lowers typical demand (median **`r weather_summary$median_cnt[3]`** per hour vs **`r weather_summary$median_cnt[1]`** in clear weather). The heavy rain/snow group has only 3 hours, so it is shown but not interpreted.
+
+**Interpretation:** rain discourages riding far more than cloud does. This matches Bean et al. [3], whose study of forty bikeshare systems found that rain reduces use consistently. **In practice:** operators can use short-range rain forecasts to plan maintenance and staffing for quiet periods.
+
+## B4. Rentals vs temperature
+
+```{r b4}
+plot_b4 <- ggplot(bikeData, aes(temp_c, cnt)) +
+  # 2-D bins instead of 17,379 overlapping points: shading shows how many
+  # hours fall in each cell, so dense areas are visible, not hidden.
+  geom_bin_2d(bins = 45) +
+  density_fill("Hours") +
+  # GAM smoother (mgcv, ships with R): same flexible curve as LOESS but fast
+  # on 17k points - LOESS with a confidence band is very slow/memory-heavy here.
+  geom_smooth(method = "gam", formula = y ~ s(x, bs = "cs"), se = TRUE,
+              colour = col_accent, fill = col_pale, linewidth = 1.4) +
+  labs(title = "B4. Hourly rentals vs air temperature",
+       subtitle = "Shading = number of hours in each cell; orange line = smoothed GAM fit with 95% band",
+       x = "Temperature (deg C)", y = "Rentals per hour")
+show_and_save(plot_b4, "B4_rentals_vs_temperature.png")
+```
+
+**What this code does:** it plots every hour's rentals against its temperature. Instead of 17,000 overlapping points, it groups the hours into small 2-D cells; darker blue cells hold more hours, so dense areas stay visible. An orange smoothed curve (a GAM, which is much faster than LOESS on 17,000 points) shows the overall shape.
+
+**Why this plot:** both variables are continuous, so a scatterplot-type view is natural; the 2-D bins avoid overplotting. A flexible smoothed curve, rather than a straight line, can reveal whether the relationship bends [4].
+
+**Pattern:** rentals rise with temperature from near freezing, climb most steeply between about 25 and 32 °C, then dip in the hottest hours. The vertical spread at every temperature is large, because hour of day still drives much of the variation.
+
+**Interpretation:** warmth encourages cycling, but extreme heat reduces comfort. This rise-then-plateau shape is widely reported in weather and cycling studies [2], [3]. A recent 13-city study using non-linear methods found temperature to be the most influential weather variable, with demand changing sharply around threshold values rather than smoothly [10]. Because the relationship is curved, the straight-line correlation in Section C will **understate** the full temperature effect.
+
+---
+
+# C. Correlation Analysis
+
+## C0. Test selection (module framework)
+
+```{r c0}
+route_c <- select_test("correlation", skewness = skewness_value(bikeData$cnt))
+print_route(route_c, "Section C - demand vs weather")
+```
+
+**What this code does:** it applies the module flowchart to Section C. Rentals and the weather variables are both quantitative, so the route is **correlation**. Hourly rentals are strongly skewed (skewness ≈ `r round(skewness_value(bikeData$cnt), 2)`), so the framework pairs Pearson (straight-line strength) with its non-parametric partner, **Spearman** (rank-based).
+
+## C1. Pearson and Spearman correlation matrices
+
+```{r c1}
+corr_vars <- c("cnt", "temp", "atemp", "hum", "windspeed")
+
+pearson_matrix  <- cor(bikeData[corr_vars], method = "pearson")
+spearman_matrix <- cor(bikeData[corr_vars], method = "spearman")
+
+knitr::kable(round(pearson_matrix, 3),  caption = "Pearson correlation matrix")
+knitr::kable(round(spearman_matrix, 3), caption = "Spearman correlation matrix")
+```
+
+**What this code does:** it calculates two correlation matrices for demand (`cnt`) and the four weather variables.
+
+**Why both:** Pearson's *r* measures **straight-line** association. Spearman's *rho* works on ranks, so it measures any **steadily increasing or decreasing** association and is less affected by the skew in `cnt`. van den Heuvel and Zhan [5] show that neither coefficient is always better, so reporting both is the safest choice when data are skewed or relationships may be curved. Here the two give very similar values, so the conclusions do not depend on the method.
+
+## C2. Significance, confidence intervals and strength
+
+```{r c2}
+# Strength labels follow the usual verbal conventions for |r|
+strength_label <- function(r) {
+  a <- abs(r)
+  if (a < 0.10) "negligible" else if (a < 0.40) "weak" else
+    if (a < 0.70) "moderate" else if (a < 0.90) "strong" else "very strong"
+}
+
+weather_vars <- c("temp", "atemp", "hum", "windspeed")
+correlation_results <- do.call(rbind, lapply(weather_vars, function(v) {
+  p_test <- cor.test(bikeData$cnt, bikeData[[v]], method = "pearson")
+  s_test <- suppressWarnings(cor.test(bikeData$cnt, bikeData[[v]],
+                                      method = "spearman", exact = FALSE))
+  data.frame(variable     = v,
+             pearson_r    = unname(p_test$estimate),
+             ci_lower     = p_test$conf.int[1],
+             ci_upper     = p_test$conf.int[2],
+             p_value      = signif(p_test$p.value, 3),
+             spearman_rho = unname(s_test$estimate),
+             r_squared    = unname(p_test$estimate)^2,
+             direction    = ifelse(p_test$estimate > 0, "positive", "negative"),
+             strength     = strength_label(p_test$estimate))
+}))
+correlation_results <- correlation_results[order(-abs(correlation_results$pearson_r)), ]
+knitr::kable(correlation_results, digits = 3, row.names = FALSE,
+             caption = "Correlation of each weather variable with hourly cnt")
+
+r_temp <- correlation_results$pearson_r[correlation_results$variable == "temp"]
+r_hum  <- correlation_results$pearson_r[correlation_results$variable == "hum"]
+r_wind <- correlation_results$pearson_r[correlation_results$variable == "windspeed"]
+r_tat  <- pearson_matrix["temp", "atemp"]
+```
+
+**What this code does:** for each weather variable it runs a correlation test against `cnt`. It reports Pearson's *r* with its 95% confidence interval and p-value, Spearman's *rho*, *r²* (the share of variation explained), the direction and a strength label. Results are sorted from strongest to weakest.
+
+**What it shows:**
+
+- **Temperature** (`temp`, r = **`r round(r_temp, 2)`**) and feels-like temperature (`atemp`) have the strongest links. Both are **positive** and **moderate**: warmer hours have more rentals, and temperature explains about **`r round(100*r_temp^2)`%** of hourly variation.
+- **Humidity** is **negative** and weak (r = **`r round(r_hum, 2)`**): humid hours, which often coincide with rain, mist or night-time, have fewer rentals.
+- **Wind speed** is **negligible** (r = **`r round(r_wind, 2)`**) and slightly positive. That positive sign is explained in C3.
+- Every p-value is tiny because n = 17,379. With a sample this large, even trivial correlations are "significant", so the **size** of *r* matters more than the p-value [16].
+
+## C3. Sensitivity check at daily level
+
+```{r c3}
+daily_corr <- sapply(c("temp_c", "hum_pct", "wind_kmh"),
+                     function(v) cor(dailyData$cnt, dailyData[[v]]))
+round(daily_corr, 3)
+```
+
+**What this code does:** it repeats the correlations using **daily totals** instead of hours. Adding up to whole days removes the strong hour-of-day cycle, which adds noise unrelated to weather.
+
+**What it shows:** the temperature correlation rises to **`r round(daily_corr["temp_c"], 2)`** (moderate to strong), so the weather signal is clearer once the time-of-day effect is removed. Wind becomes **negative** (**`r round(daily_corr["wind_kmh"], 2)`**): windier days really do have fewer rentals. Its small positive hourly value happened because wind is usually stronger in the daytime, when demand is high anyway (confounding with hour). Humidity weakens to **`r round(daily_corr["hum_pct"], 2)`**, which suggests much of its hourly effect comes from humid night-time and rainy hours.
+
+## C3b. Partial correlations: controlling for time of day and season
+
+```{r c3b}
+partial_results <- data.frame(
+  variable              = weather_vars,
+  raw_r                 = sapply(weather_vars, function(v) cor(bikeData$cnt, bikeData[[v]])),
+  partial_r_hour        = sapply(weather_vars, function(v) partial_cor(bikeData, v, "hr")),
+  partial_r_hour_season = sapply(weather_vars,
+                                 function(v) partial_cor(bikeData, v, c("hr", "season"))),
+  row.names = NULL)
+knitr::kable(partial_results, digits = 3,
+             caption = "Raw vs partial correlations with hourly rentals")
+pr <- function(v, col) partial_results[[col]][partial_results$variable == v]
+```
+
+**What this code does:** it gives a stronger test of the confounding suggested in C3. For each weather variable, it removes the effect of **hour of day** from both rentals and the weather variable, then correlates what is left (a **partial correlation**). It then repeats this, also removing **season**.
+
+**What it shows:**
+
+- **Wind** turns **negative** (**`r round(pr("windspeed","partial_r_hour"), 2)`**) once hour is held constant. This confirms that its small positive raw correlation came from time of day, not from wind encouraging riding.
+- **Humidity** shrinks from **`r round(pr("hum","raw_r"), 2)`** to **`r round(pr("hum","partial_r_hour"), 2)`**, so much of its raw link was night-time humidity.
+- **Temperature** stays at about **`r round(pr("temp","partial_r_hour"), 2)`** after controlling for hour, making it the most robust weather link. It falls to **`r round(pr("temp","partial_r_hour_season"), 2)`** when season is also removed, because part of temperature's raw correlation is the seasonal cycle itself.
+
+This matches Villarrasa-Sapiña et al. [10], who found temperature the most influential weather variable and wind important mainly when combined with cold temperatures.
+
+## C4. Correlation heatmap
+
+```{r c4, fig.width = 7, fig.height = 6}
+draw_heatmap <- function() {
+  op <- par(col.main = col_main); on.exit(par(op))   # navy title like other plots
+  corrplot(pearson_matrix, method = "color", type = "upper",
+           addCoef.col = "black", number.cex = 0.9,
+           tl.col = col_main, tl.srt = 45, diag = TRUE,
+           col = colorRampPalette(c(col_accent, "white", col_main))(200),
+           title = "C1. Pearson correlation heatmap: demand and weather",
+           mar = c(0, 0, 2, 0))
+}
+draw_heatmap()
+
+png(file.path(OUTPUT_DIR, "C1_correlation_heatmap.png"),
+    width = 7, height = 6, units = "in", res = 300)
+draw_heatmap()
+invisible(dev.off())
+```
+
+**What this code does:** it draws a heatmap of every pairwise Pearson correlation. Blue means positive, orange means negative, darker shades mean stronger, and the exact value is printed in each cell. A copy is saved as a PNG.
+
+**Why a heatmap:** it shows all ten pairs at once, so both the demand–weather links and the weather–weather overlaps are visible at a glance.
+
+**What it shows:** `temp` and `atemp` correlate at **`r round(r_tat, 2)`**, so they carry almost the same information. A predictive model should use only **one** of them, to avoid multicollinearity.
+
+## C5. Individual scatterplots with trend lines
+
+```{r c5, fig.width = 10, fig.height = 7}
+scatter_long <- bikeData %>%
+  select(cnt, temp, atemp, hum, windspeed) %>%
+  pivot_longer(-cnt, names_to = "weather_variable", values_to = "value") %>%
+  mutate(weather_variable = factor(weather_variable,
+                                   levels = c("temp", "atemp", "hum", "windspeed"),
+                                   labels = c("Temperature (normalised)",
+                                              "Feels-like temp (normalised)",
+                                              "Humidity (normalised)",
+                                              "Wind speed (normalised)")))
+
+r_labels <- data.frame(
+  weather_variable = factor(levels(scatter_long$weather_variable),
+                            levels = levels(scatter_long$weather_variable)),
+  label = sprintf("r = %.2f", pearson_matrix["cnt", weather_vars]))
+
+plot_c2 <- ggplot(scatter_long, aes(value, cnt)) +
+  geom_bin_2d(bins = 35) +
+  density_fill("Hours") +
+  geom_smooth(method = "lm", colour = col_accent, linewidth = 1.3, se = TRUE, formula = y ~ x) +
+  geom_text(data = r_labels, aes(x = 0.05, y = 950, label = label),
+            hjust = 0, colour = col_main, fontface = "bold") +
+  facet_wrap(~ weather_variable, ncol = 2) +
+  labs(title = "C2. Hourly rentals vs each weather variable",
+       subtitle = "Shading = number of hours; orange line = least-squares trend with 95% band",
+       x = "Normalised value (0-1)", y = "Rentals per hour")
+show_and_save(plot_c2, "C2_scatterplots_weather_vs_cnt.png", width = 10, height = 7)
+```
+
+**What this code does:** it reshapes the data into "long" format, so that one panel can be drawn per weather variable. Each panel has a straight trend line with its *r* value printed on it.
+
+**Why:** a single correlation number can hide the shape of a relationship. Seeing where the hours fall (the shaded cells) shows **why** each *r* takes the value it does [4]. The temperature panels slope upward, the humidity panel slopes down, and the wind panel is almost flat with a lot of scatter.
+
+## C6. Summary and practical implications
+
+- **Most strongly associated variable:** **temperature** (`temp`/`atemp`). It is positive and moderate at hourly level, moderate to strong at daily level, and it is the only weather link that stays clearly positive after controlling for hour of day (C3b).
+- **Literature:** the positive temperature effect and the negative humidity/rain effect agree with Bean et al. [3] and Eren and Uz [2]. The levelling-off at high temperatures (B4) matches those studies and the threshold effects reported by Villarrasa-Sapiña et al. [10], and explains why a straight-line *r* understates the full effect.
+- **Practical implications:**
+  - Temperature forecasts are the most useful weather input for predicting short-term demand and planning bike redistribution.
+  - Humidity and wind add smaller, secondary signals. Their sign and size change between raw, daily and partial analysis, which shows that simple correlations can mislead when a strong confounder (hour of day) is present. A multivariable model would be needed to separate their effects.
+  - Weather explains only part of the variation, so any forecasting model should combine weather with hour, day type and season.
+
+---
+
+# D. Two-Group Comparison: Working vs Non-Working Days
+
+## D0. Hypotheses and descriptive statistics
+
+**Unit of analysis:** daily totals (`dailyData`, n = 731), for the independence reason explained in A8.
+
+**Hypotheses** (two-sided, α = 0.05):
+
+- **H₀:** mean daily total rentals on working days = mean daily total rentals on non-working days
+- **H₁:** mean daily total rentals on working days ≠ mean daily total rentals on non-working days
+
+```{r d0}
+group_stats_d <- dailyData %>%
+  group_by(workingday) %>%
+  summarise(n_days = n(), mean_cnt = mean(cnt), sd_cnt = sd(cnt),
+            median_cnt = median(cnt), IQR_cnt = IQR(cnt),
+            mean_casual = mean(casual), mean_registered = mean(registered),
+            .groups = "drop")
+knitr::kable(group_stats_d, digits = 0,
+             caption = "Daily total rentals by day type")
+```
+
+**What this code does:** it summarises daily totals for each day type: the number of days, mean, SD, median, IQR, and the average split between casual and registered users.
+
+**What it shows:** there are **`r group_stats_d$n_days[2]`** working days and **`r group_stats_d$n_days[1]`** non-working days, so the groups are unequal in size. Their average totals look fairly close (**`r format(round(group_stats_d$mean_cnt[2]), big.mark=",")`** vs **`r format(round(group_stats_d$mean_cnt[1]), big.mark=",")`**), but the formal test is needed to judge the difference.
+
+## D1. Assumption checks
+
+```{r d1-independence}
+# (i) Independence / balance: days per group in each season
+table(dailyData$season, dailyData$workingday)
+```
+
+**(i) Independence:** each day belongs to exactly one group. Days in a time series are not perfectly independent, because of the seasonal pattern and growth, but the table shows both groups are spread evenly across all seasons. The trend therefore affects both groups in a similar way. This is noted as a limitation.
+
+```{r d1-normality}
+# (ii) Normality within each group
+shapiro_d <- dailyData %>% group_by(workingday) %>%
+  summarise(W = shapiro.test(cnt)$statistic,
+            p_value = shapiro.test(cnt)$p.value, .groups = "drop")
+shapiro_d
+
+plot_d_qq <- ggplot(dailyData, aes(sample = cnt)) +
+  stat_qq(colour = col_accent, alpha = 0.6) +
+  stat_qq_line(colour = col_main, linewidth = 1) +
+  facet_wrap(~ workingday) +
+  labs(title = "D1. Normal Q-Q plots of daily total rentals by day type",
+       x = "Theoretical quantiles", y = "Sample quantiles")
+show_and_save(plot_d_qq, "D1_qqplots_workingday.png")
+```
+
+**(ii) Normality:** the Shapiro-Wilk test and Q-Q plots check whether each group is roughly bell-shaped. With large groups, Shapiro-Wilk flags even tiny departures, so the **Q-Q plots** matter more. The points follow the line closely, with only mild bending in the tails. Because each group has over 200 days, the Central Limit Theorem means the t-test is robust to this level of non-normality.
+
+```{r d1-variance}
+# (iii) Equality of variances
+levene_d <- levene_test(dailyData$cnt, dailyData$workingday)
+levene_d
+```
+
+**(iii) Equal variances:** Levene's test gives p = **`r round(levene_d$p_value, 3)`**, which is below 0.05, so the two groups have **different spreads**. Together with the unequal group sizes, this confirms that Student's t-test, which assumes equal variances, is not appropriate.
+
+## D1b. Choosing the test with the module framework
+
+```{r d1-route}
+route_d <- select_test("two_groups",
+                       n_per_group = table(dailyData$workingday),
+                       normal      = all(shapiro_d$p_value >= 0.05),
+                       equal_var   = levene_d$p_value >= 0.05)
+print_route(route_d, "Section D - working vs non-working days")
+```
+
+**What this code does:** it feeds the three assumption results above into the module flowchart. The predictor (day type) is categorical, the outcome (daily total) is quantitative, and there are **two groups**, so the route is "compare 2 groups".
+
+**What it shows:** the normality check was not passed, but both groups have far more than 30 days, so the parametric route is still valid. Levene's test shows **unequal variances**, so the framework selects **`r route_d$main`**, with **`r route_d$check`** as the non-parametric check. Section D2 runs exactly these tests.
+
+## D2. The statistical test
+
+```{r d2}
+welch_d <- t.test(cnt ~ workingday, data = dailyData,
+                  var.equal = FALSE, alternative = "two.sided")
+welch_d
+
+mw_d <- wilcox.test(cnt ~ workingday, data = dailyData,
+                    exact = FALSE, conf.int = TRUE)
+mw_d
+```
+
+**What this code does:** it runs **Welch's two-sample t-test** as the main test, and a **Mann-Whitney U (Wilcoxon rank-sum)** test as a robustness check.
+
+**Why Welch's t-test:**
+
+- The outcome (daily total) is continuous, and the two groups are independent.
+- The groups differ in size and in variance. Welch's test does not assume equal variances and keeps the false-positive rate correct in this situation, while losing almost no power when variances happen to be equal. Delacre et al. [12] therefore recommend Welch-type tests as the default. Curtis [6], however, shows that Welch's test can inflate false positives when data are skewed **and** group sizes are unequal, which is partly the case here. That is why the Mann-Whitney test (below) and a bootstrap CI (D7) are run as checks; all three agree.
+- The large groups make it robust to the mild non-normality seen in D1.
+
+The Mann-Whitney test compares ranks rather than means, so it does not rely on normality. If both tests agree, the conclusion does not depend on that assumption.
+
+## D3. Effect size (practical significance)
+
+```{r d3}
+hedges_d <- hedges_g(dailyData$cnt, dailyData$workingday)
+hedges_d
+
+mean_nonwork <- group_stats_d$mean_cnt[group_stats_d$workingday == "Non-working day"]
+mean_work    <- group_stats_d$mean_cnt[group_stats_d$workingday == "Working day"]
+diff_d       <- mean_work - mean_nonwork
+pct_d        <- 100 * diff_d / mean_nonwork
+```
+
+**What this code does:** it calculates **Hedges' g**, the difference in standard-deviation units, along with the raw difference in rentals per day and as a percentage. A p-value only says whether a difference can be detected, not whether it **matters** [16].
+
+## D4. Results and interpretation
+
+**Result:** working days averaged **`r format(round(mean_work), big.mark=",")`** rentals per day and non-working days **`r format(round(mean_nonwork), big.mark=",")`**, a difference of **`r round(diff_d)`** rentals (**`r round(pct_d, 1)`%**).
+
+- Welch t(`r round(welch_d$parameter, 1)`) = `r round(welch_d$statistic, 2)`, **p = `r round(welch_d$p.value, 3)`**. The 95% CI for the difference (non-working minus working) is [`r round(welch_d$conf.int[1])`, `r round(welch_d$conf.int[2])`], which **includes zero**.
+- The Mann-Whitney test agrees (p = `r round(mw_d$p.value, 3)`).
+- **Decision:** `r ifelse(welch_d$p.value < 0.05, "**reject H~0~**", "**fail to reject H~0~**")`. There is no evidence that **total** daily rentals differ between working and non-working days.
+
+**Practical significance:** Hedges' g = **`r round(hedges_d$hedges_g, 2)`** (95% CI `r round(hedges_d$ci_lower, 2)` to `r round(hedges_d$ci_upper, 2)`), which is a **negligible** effect (below the 0.15 benchmark for a small effect [16]). A gap of about `r round(diff_d)` rentals per day is small next to day-to-day variation (SD about 1,900–2,050), and tiny next to the seasonal gap of about 3,000 per day found in Section E. For deciding total fleet size, day type is not a key driver.
+
+## D5. Visualisations supporting the comparison
+
+```{r d5, fig.width = 7}
+plot_d <- ggplot(dailyData, aes(workingday, cnt, fill = workingday)) +
+  geom_violin(alpha = 0.25, colour = NA, width = 0.9) +              # shape of distribution
+  geom_jitter(aes(colour = workingday), width = 0.12, alpha = 0.35, size = 1.1) +
+  geom_boxplot(width = 0.18, alpha = 0.9, outlier.shape = NA, colour = "grey20") +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 4,
+               fill = "white", colour = "black") +
+  scale_fill_manual(values = daytype_cols, guide = "none") +
+  scale_colour_manual(values = daytype_cols, guide = "none") +
+  scale_y_continuous(labels = scales::comma) +
+  labs(title = "D2. Daily total rentals: working vs non-working days",
+       subtitle = sprintf("Violin = distribution; box = median & IQR; diamond = mean | Welch p = %.3f, g = %.2f",
+                          welch_d$p.value, hedges_d$hedges_g),
+       x = NULL, y = "Total rentals per day")
+show_and_save(plot_d, "D2_boxplot_workingday.png", width = 7, height = 5.5)
+```
+
+**What this code does:** it draws a violin for each day type (the shape of the distribution), a narrow boxplot inside it (median and IQR), every individual day as a dot, and each group's mean as a white diamond. Blue = working days, orange = non-working days. Showing the raw points is more honest than two bars, because readers can see the full spread and the sample size [4].
+
+**What it shows:** the two boxes overlap almost completely, which matches the non-significant test result.
+
+```{r d6, fig.width = 7, fig.height = 5}
+composition_d <- dailyData %>%
+  group_by(workingday) %>%
+  summarise(casual = mean(casual), registered = mean(registered), .groups = "drop") %>%
+  pivot_longer(-workingday, names_to = "user_type", values_to = "mean_rentals")
+composition_d
+
+plot_d_comp <- ggplot(composition_d, aes(workingday, mean_rentals, fill = user_type)) +
+  geom_col(position = position_dodge(width = 0.7), width = 0.65) +
+  geom_text(aes(label = scales::comma(round(mean_rentals))),
+            position = position_dodge(width = 0.7), vjust = -0.4, size = 4) +
+  scale_fill_manual(values = user_cols,
+                    labels = c(casual = "Casual", registered = "Registered")) +
+  scale_y_continuous(labels = scales::comma, expand = expansion(mult = c(0, 0.12))) +
+  labs(title = "D3. Mean daily rentals by user type and day type",
+       x = NULL, y = "Mean rentals per day", fill = "User type")
+show_and_save(plot_d_comp, "D3_user_type_by_daytype.png", width = 7, height = 5)
+```
+
+**What this code does:** it splits each day type's average rentals into **casual** and **registered** users. Bars are fine here because these are simple averages of counts.
+
+**What it shows, and why it matters:** the **totals** are similar, but **who** rides is very different. Registered users, who are mostly commuters, average about **`r format(round(group_stats_d$mean_registered[2]), big.mark=",")`** rentals on working days vs **`r format(round(group_stats_d$mean_registered[1]), big.mark=",")`** on non-working days. Casual riders **more than double** on non-working days (**`r format(round(group_stats_d$mean_casual[1]), big.mark=",")`** vs **`r format(round(group_stats_d$mean_casual[2]), big.mark=",")`**). Combined with the different hourly timing in B1, this points to the main practical finding: day type changes **when and why** people ride, not **how many** ride. This agrees with the trip-purpose differences described by Eren and Uz [2] and Kim [8], and with recent New York evidence that members' trips cluster around commuting destinations while casual users' trips are mainly leisure [11]. Operators need different redistribution schedules and marketing for each day type (memberships for commuters, day passes and leisure offers at weekends) rather than a different fleet size.
+
+## D6. Robustness and sensitivity analysis
+
+A non-significant result needs care: "no evidence of a difference" is not the same as "evidence of no difference". Four checks test how far the conclusion can be trusted.
+
+```{r d7}
+dailyData <- dailyData[order(dailyData$dteday), ]   # time order for (iii)-(iv)
+
+# (i) Power: smallest effect detectable with 80% power (harmonic-mean n)
+n_harmonic <- 2 / (1 / sum(dailyData$workingday == "Working day") +
+                   1 / sum(dailyData$workingday == "Non-working day"))
+power_d <- power.t.test(n = n_harmonic, sd = 1, sig.level = 0.05, power = 0.80)
+
+# (ii) Welch t-test within each year
+by_year_d <- do.call(rbind, lapply(levels(dailyData$yr), function(y) {
+  sub <- dailyData[dailyData$yr == y, ]
+  tt  <- t.test(cnt ~ workingday, data = sub, var.equal = FALSE)
+  data.frame(year = y,
+             mean_nonworking = unname(tt$estimate[1]),
+             mean_working    = unname(tt$estimate[2]),
+             difference      = unname(tt$estimate[2] - tt$estimate[1]),
+             p_value         = tt$p.value)
+}))
+knitr::kable(by_year_d, digits = 3, caption = "Welch t-test within each year")
+
+# (iii) Adjusted for year and season, (iv) with Newey-West standard errors
+adjusted_model_d <- lm(cnt ~ workingday + yr + season, data = dailyData)
+acf_d <- acf(resid(adjusted_model_d), plot = FALSE)$acf[2]
+nw_d  <- newey_west(adjusted_model_d)
+knitr::kable(nw_d$table, digits = 3,
+             caption = "Adjusted model with Newey-West standard errors")
+adj_diff_d <- nw_d$table$estimate[2]; adj_p_d <- nw_d$table$p_value[2]
+```
+
+**What this code does:**
+
+- **(i) Power:** it works out the smallest standardised effect this design could reliably detect (80% power, α = 0.05).
+- **(ii) By year:** it repeats the Welch test separately for 2011 and 2012.
+- **(iii) Adjustment:** working days are not spread perfectly evenly across seasons and years, so a linear model estimates the working-day difference with **year and season held constant**.
+- **(iv) Autocorrelation:** consecutive days are similar, so it measures the lag-1 autocorrelation of the model residuals and uses **Newey-West** standard errors, which stay valid despite it.
+
+**What it shows:**
+
+- **Power:** the design could detect effects of d ≈ **`r round(power_d$delta, 2)`** or larger. A medium or larger effect (g ≥ 0.40 [16]) would almost certainly have been found, and the observed g = `r round(hedges_d$hedges_g, 2)` is below this threshold.
+- **By year:** no difference in 2011 (p = `r round(by_year_d$p_value[1], 2)`), but a small one in 2012 (p = `r round(by_year_d$p_value[2], 3)`), possibly reflecting the larger registered (commuter) user base by then.
+- **Adjusted:** with year and season held constant, working days have about **`r round(adj_diff_d)`** more rentals per day (**`r round(100*adj_diff_d/mean(dailyData$cnt), 1)`%** of the mean). The residuals are strongly autocorrelated (lag-1 r = **`r round(acf_d, 2)`**), so ordinary p-values would be too optimistic. With Newey-West standard errors, the difference is only borderline significant (p = **`r round(adj_p_d, 3)`**).
+
+**Conclusion:** there is at most a small working-day uplift of a few percent. It is statistically fragile and practically minor, so the main conclusion stands: day type changes **when** and **who** rides, not **how many**.
+
+
+## D7. Deeper analysis: user types, day types and bootstrap
+
+```{r d8, fig.width = 9, fig.height = 4.8}
+# (a) Split by user type: is "no difference in total" hiding two effects?
+user_split_d <- do.call(rbind, lapply(c("cnt", "casual", "registered"), function(v) {
+  tt <- t.test(dailyData[[v]] ~ dailyData$workingday, var.equal = FALSE)
+  g  <- hedges_g(dailyData[[v]], dailyData$workingday)
+  m  <- tapply(dailyData[[v]], dailyData$workingday, mean)
+  data.frame(outcome = c(cnt = "Total", casual = "Casual", registered = "Registered")[[v]],
+             mean_nonworking = m[["Non-working day"]],
+             mean_working    = m[["Working day"]],
+             pct_change      = 100 * (m[["Working day"]] / m[["Non-working day"]] - 1),
+             welch_p         = tt$p.value,
+             hedges_g = g$hedges_g, g_lower = g$ci_lower, g_upper = g$ci_upper)
+}))
+print(user_split_d, digits = 3)
+
+# Estimation plot: effect size with 95% CI for each outcome [13]
+user_split_d$outcome <- factor(user_split_d$outcome,
+                               levels = c("Registered", "Total", "Casual"))
+plot_d_effects <- ggplot(user_split_d,
+                         aes(hedges_g, outcome, colour = hedges_g > 0)) +
+  annotate("rect", xmin = -0.15, xmax = 0.15, ymin = -Inf, ymax = Inf,
+           fill = "grey92") +                                # negligible zone
+  geom_vline(xintercept = 0, colour = col_grey, linetype = "dashed") +
+  geom_errorbarh(aes(xmin = g_lower, xmax = g_upper), height = 0.18, linewidth = 1) +
+  geom_point(size = 4.5) +
+  geom_text(aes(label = sprintf("%+.0f%%", pct_change)), vjust = -1.2,
+            size = 4.2, fontface = "bold", show.legend = FALSE) +
+  scale_colour_manual(values = c("TRUE" = col_main, "FALSE" = col_accent), guide = "none") +
+  scale_x_continuous(limits = c(-1.6, 1.0), breaks = seq(-1.5, 1, 0.5)) +
+  labs(title = "D4. Working-day effect by user type (Hedges' g with 95% CI)",
+       subtitle = "Grey band = negligible effect (|g| < 0.15 [16]); labels = % change on working days",
+       x = "Hedges' g (working minus non-working day)", y = NULL)
+show_and_save(plot_d_effects, "D4_effect_by_user_type.png", width = 9, height = 4.8)
+
+# (b) Three day types: are holidays different from ordinary weekends?
+dailyData$day_type3 <- factor(ifelse(dailyData$workingday == "Working day", "Working day",
+                                     ifelse(dailyData$holiday == "Yes", "Holiday", "Weekend")),
+                              levels = c("Working day", "Weekend", "Holiday"))
+day_type3_summary <- dailyData %>% group_by(day_type3) %>%
+  summarise(n_days = n(), mean_total = mean(cnt), mean_casual = mean(casual),
+            mean_registered = mean(registered), .groups = "drop")
+print(day_type3_summary)
+
+# (c) Bootstrap 95% CI for the mean difference (5,000 resamples) [14]:
+#     a distribution-free check that makes no normality assumption at all.
+boot_diff_d <- replicate(5000, {
+  w  <- sample(dailyData$cnt[dailyData$workingday == "Working day"], replace = TRUE)
+  nw <- sample(dailyData$cnt[dailyData$workingday == "Non-working day"], replace = TRUE)
+  mean(w) - mean(nw)
+})
+boot_ci_d <- quantile(boot_diff_d, c(0.025, 0.975))
+cat(sprintf("Bootstrap 95%% CI for (working - non-working): [%.0f, %.0f]\n",
+            boot_ci_d[1], boot_ci_d[2]))
+
+plot_d_boot <- ggplot(data.frame(diff = boot_diff_d), aes(diff)) +
+  geom_histogram(bins = 50, fill = col_light, colour = "white") +
+  geom_vline(xintercept = boot_ci_d, colour = col_accent, linewidth = 1, linetype = "dashed") +
+  geom_vline(xintercept = 0, colour = "grey20", linewidth = 1) +
+  geom_vline(xintercept = mean(boot_diff_d), colour = col_main, linewidth = 1.2) +
+  labs(title = "D5. Bootstrap distribution of the mean difference",
+       subtitle = "Blue = estimate; orange dashed = 95% CI; black = zero (no difference)",
+       x = "Working minus non-working day (rentals per day)", y = "Bootstrap resamples")
+show_and_save(plot_d_boot, "D5_bootstrap_difference.png", width = 9, height = 5)
+```
+
+**What this code does:**
+
+- **(a)** Repeats the Welch test and Hedges' g separately for **casual**, **registered** and **total** rentals, and draws an **estimation plot**: each effect size with its 95% CI. The grey band marks negligible effects (|g| < 0.15 [16]).
+- **(b)** Splits non-working days into ordinary **weekends** and **public holidays**.
+- **(c)** Calculates a **bootstrap** 95% CI for the mean difference by resampling the days 5,000 times. This makes no assumption about the shape of the distribution [14].
+
+**What it shows:**
+
+- **The flat total hides two large, opposite effects.** On working days, casual rentals **fall by `r round(abs(user_split_d$pct_change[user_split_d$outcome == "Casual"]))`%** (g = `r round(user_split_d$hedges_g[user_split_d$outcome == "Casual"], 2)`, a very large effect), while registered rentals **rise by `r round(user_split_d$pct_change[user_split_d$outcome == "Registered"])`%** (g = `r round(user_split_d$hedges_g[user_split_d$outcome == "Registered"], 2)`). Both are highly significant (p < 0.001), and they almost cancel out in the total. Plot D4 shows this at a glance. Reading effect sizes with confidence intervals tells you far more than a single p-value [13].
+- **Holidays** (only `r day_type3_summary$n_days[day_type3_summary$day_type3 == "Holiday"]` days) have the lowest average, about `r format(round(day_type3_summary$mean_total[day_type3_summary$day_type3 == "Holiday"]), big.mark = ",")` rentals per day: fewer commuters than working days and fewer leisure riders than weekends. With so few days, this is descriptive only.
+- **Bootstrap:** the 95% CI for the difference is [`r round(boot_ci_d[1])`, `r round(boot_ci_d[2])`] rentals per day. It includes zero and closely matches the Welch CI, so the conclusion does not depend on any distributional assumption.
+
+---
+
+# E. Multi-Group Comparison: The Four Seasons
+
+## E0. Hypotheses and descriptive statistics
+
+**Unit of analysis:** daily totals. The season labels follow the months verified in A4 (Winter ≈ 21 Dec–20 Mar, and so on).
+
+**Hypotheses** (α = 0.05):
+
+- **H₀:** μ(Winter) = μ(Spring) = μ(Summer) = μ(Autumn), i.e. mean daily rentals are equal in all four seasons
+- **H₁:** at least one season's mean daily rentals differ from the others
+
+```{r e0}
+group_stats_e <- dailyData %>%
+  group_by(season) %>%
+  summarise(n_days = n(), mean_cnt = mean(cnt), sd_cnt = sd(cnt),
+            median_cnt = median(cnt), IQR_cnt = IQR(cnt),
+            se = sd_cnt / sqrt(n_days),
+            ci_low = mean_cnt - qt(0.975, n_days - 1) * se,
+            ci_high = mean_cnt + qt(0.975, n_days - 1) * se,
+            .groups = "drop")
+knitr::kable(group_stats_e, digits = 0,
+             caption = "Daily total rentals by season (with 95% CI for the mean)")
+```
+
+**What this code does:** for each season it calculates the number of days, mean, SD, median, IQR, the standard error, and a 95% confidence interval for the mean.
+
+**What it shows:** the means range from about **`r format(round(min(group_stats_e$mean_cnt)), big.mark=",")`** (Winter) to **`r format(round(max(group_stats_e$mean_cnt)), big.mark=",")`** (Summer) rentals per day. The groups are of similar size (about 180 days each).
+
+## E1. Visualisation
+
+```{r e1, fig.width = 8}
+plot_e1 <- ggplot(dailyData, aes(season, cnt, fill = season)) +
+  geom_boxplot(alpha = 0.85, width = 0.6, outlier.alpha = 0.4, colour = "grey25") +
+  geom_errorbar(data = group_stats_e,
+                aes(x = season, ymin = ci_low, ymax = ci_high),
+                inherit.aes = FALSE, width = 0.15, colour = "black", linewidth = 0.8) +
+  geom_point(data = group_stats_e, aes(x = season, y = mean_cnt),
+             inherit.aes = FALSE, shape = 23, size = 3.5,
+             fill = "white", colour = "black") +
+  scale_fill_manual(values = season_cols, guide = "none") +
+  scale_y_continuous(labels = scales::comma) +
+  labs(title = "E1. Daily total rentals by season",
+       subtitle = "Box = median and IQR; diamond and bar = mean with 95% CI",
+       x = "Season", y = "Total rentals per day")
+show_and_save(plot_e1, "E1_boxplot_by_season.png", width = 8, height = 5.5)
+```
+
+**What this code does:** it draws a boxplot of daily totals for each season, and overlays each season's mean (white diamond) with its 95% confidence interval (black bar).
+
+**Why this plot:** the boxplots compare centre and spread across the four groups, and the mean with its CI links the picture directly to the ANOVA, which tests means [4].
+
+**What it shows:** Winter sits clearly below the other three seasons. Summer is the highest, and Spring and Autumn are similar to each other. Their confidence intervals overlap, which hints that they may not differ significantly.
+
+```{r e1b, fig.width = 7, fig.height = 5}
+season_year <- dailyData %>% group_by(yr, season) %>%
+  summarise(mean_cnt = mean(cnt), .groups = "drop")
+tidyr::pivot_wider(season_year, names_from = season, values_from = mean_cnt)
+
+plot_e2 <- ggplot(season_year, aes(season, mean_cnt, colour = yr, group = yr)) +
+  geom_line(linewidth = 1.1) + geom_point(size = 3) +
+  scale_colour_manual(values = c("2011" = col_light, "2012" = col_main)) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(title = "E2. Seasonal pattern repeats in both years",
+       x = "Season", y = "Mean rentals per day", colour = "Year")
+show_and_save(plot_e2, "E2_season_by_year.png", width = 7, height = 5)
+```
+
+**What this code does:** it calculates the average daily rentals for each season, separately for 2011 and 2012, and plots one line per year.
+
+**Why:** B2 showed strong growth between the years. This plot checks that the seasonal pattern is real and not an artefact of that growth. **What it shows:** both years have the same shape (Winter lowest, Summer highest). 2012 is higher in every season, but the seasonal ranking holds in both years.
+
+## E2. Assumption checks
+
+```{r e2-normality}
+anova_model <- aov(cnt ~ season, data = dailyData)
+
+# (ii) Normality of residuals
+shapiro_e <- shapiro.test(residuals(anova_model))
+shapiro_e
+
+plot_e_qq <- ggplot(data.frame(resid = residuals(anova_model)), aes(sample = resid)) +
+  stat_qq(colour = col_accent, alpha = 0.6) +
+  stat_qq_line(colour = col_main, linewidth = 1) +
+  labs(title = "E3. Normal Q-Q plot of one-way ANOVA residuals",
+       x = "Theoretical quantiles", y = "Residuals (rentals per day)")
+show_and_save(plot_e_qq, "E3_anova_residual_qq.png", width = 7, height = 5)
+```
+
+**What this code does:** it fits a one-way ANOVA model, then checks whether its residuals (each day's distance from its season mean) are roughly normal, using Shapiro-Wilk and a Q-Q plot.
+
+**What it shows:**
+
+- **(i) Independence:** each day belongs to one season only. The same time-series caveat as in Section D applies.
+- **(ii) Normality:** Shapiro-Wilk gives p = `r signif(shapiro_e$p.value, 2)`, but with 731 days it flags even tiny departures. The Q-Q plot is close to the line, with only slight tail deviation, so normality is acceptable for a test this large.
+
+```{r e2-variance}
+# (iii) Homogeneity of variance
+levene_e <- levene_test(dailyData$cnt, dailyData$season)
+levene_e
+unequal_variances <- levene_e$p_value < 0.05
+unequal_variances
+
+# Apply the module framework to the assumption results
+route_e <- select_test("multi_groups",
+                       n_per_group = table(dailyData$season),
+                       normal      = shapiro_e$p.value >= 0.05,
+                       equal_var   = levene_e$p_value >= 0.05)
+print_route(route_e, "Section E - four seasons")
+```
+
+**(iii) Equal variances:** Levene's test gives p = **`r round(levene_e$p_value, 3)`**, so the seasons do **not** have equal spreads (Winter days vary less than Spring or Autumn days). Equal variances is an assumption of classical ANOVA, so this decides the choice of test in E3. Fed into the module flowchart (categorical predictor, quantitative outcome, **more than two groups**, one outcome, so ANOVA rather than MANOVA), these results select **`r route_e$main`** with **`r route_e$posthoc`** post-hoc tests, and **`r route_e$check`** as the non-parametric check.
+
+## E3. The statistical test
+
+**Decision rule, set before seeing the result:** if Levene's test shows unequal variances, use **Welch's one-way ANOVA** with the **Games-Howell** post-hoc test. Neither assumes equal variances, which is the multi-group version of the reasoning in Section D. Delacre et al. [12] show that Welch's F controls error rates under unequal variances while losing little power when variances are equal, and recommend it as the default one-way ANOVA. Otherwise, use classical ANOVA with Tukey's HSD. A **Kruskal-Wallis** test is also run as a non-parametric robustness check.
+
+```{r e3}
+summary(anova_model)          # classical ANOVA, shown for reference
+
+welch_anova <- oneway.test(cnt ~ season, data = dailyData, var.equal = FALSE)
+welch_anova
+
+main_test_p    <- if (unequal_variances) welch_anova$p.value else
+  summary(anova_model)[[1]][["Pr(>F)"]][1]
+main_test_name <- if (unequal_variances) "Welch's ANOVA" else "One-way ANOVA"
+
+kruskal_e <- kruskal.test(cnt ~ season, data = dailyData)
+kruskal_e
+```
+
+**What this code does:** it runs the classical ANOVA for reference, then **Welch's ANOVA** (`oneway.test` with `var.equal = FALSE`), which is the main test because the variances differ. It then runs the Kruskal-Wallis test, which compares ranks rather than means.
+
+**What it shows:** `r main_test_name`: F(`r welch_anova$parameter[1]`, `r round(welch_anova$parameter[2], 1)`) = **`r round(welch_anova$statistic, 1)`**, **p < 0.001**. Kruskal-Wallis agrees: χ²(`r kruskal_e$parameter`) = `r round(kruskal_e$statistic, 1)`, p < 0.001. **H₀ is rejected:** mean daily rentals differ between seasons.
+
+## E4. Effect size
+
+```{r e4}
+effect_e <- anova_effect_sizes(anova_model)
+effect_e
+```
+
+**What this code does:** it calculates eta-squared and omega-squared, the share of all day-to-day variation in rentals that is explained by season.
+
+**What it shows:** omega-squared = **`r round(effect_e$omega_squared, 2)`**, so season explains about **`r round(100*effect_e$omega_squared)`%** of the variation in daily rentals. That is a **large** effect by the widely used benchmark (above 0.14), and variance-explained indices like this are the recommended way to report ANOVA effect sizes [7].
+
+## E5. Post-hoc tests
+
+```{r e5}
+if (main_test_p < 0.05) {
+  if (unequal_variances) {
+    posthoc_e <- games_howell(dailyData$cnt, dailyData$season)
+    cat("Games-Howell post-hoc comparisons (mean_diff = group2 - group1):\n")
+  } else {
+    posthoc_e <- TukeyHSD(anova_model)
+    cat("Tukey HSD post-hoc comparisons:\n")
+  }
+  print(posthoc_e, digits = 4)
+
+  wilcox_posthoc_e <- pairwise.wilcox.test(dailyData$cnt, dailyData$season,
+                                           p.adjust.method = "holm", exact = FALSE)
+  cat("\nPairwise Wilcoxon rank-sum tests (Holm-adjusted):\n")
+  print(wilcox_posthoc_e)
+} else {
+  cat("Main test not significant - post-hoc tests are not performed.\n")
+}
+```
+
+**What this code does:** because the main test is significant, it compares **every pair of seasons** with the Games-Howell test. Each comparison gives the difference in means, an adjusted 95% CI, and an adjusted p-value. As a check, it also runs pairwise Wilcoxon tests with a Holm correction for multiple comparisons.
+
+**What it shows:**
+
+- **Winter** is the **lowest** season and is significantly lower than **every** other season (all p < 0.001, with gaps of about 2,100–3,000 rentals per day).
+- **Summer** is the **highest** season, significantly above both Spring (about +650 per day) and Autumn (about +920 per day).
+- **Spring and Autumn do not differ significantly** (Games-Howell p ≈ 0.45; Wilcoxon p ≈ 0.09). The two "shoulder" seasons have similar demand.
+- **Ranking:** Summer > Spring = Autumn > Winter. Both post-hoc methods agree.
+
+## E5b. Robustness and sensitivity analysis
+
+```{r e5b}
+# (i) Welch's ANOVA within each year
+by_year_e <- do.call(rbind, lapply(levels(dailyData$yr), function(y) {
+  w <- oneway.test(cnt ~ season, data = dailyData[dailyData$yr == y, ],
+                   var.equal = FALSE)
+  data.frame(year = y, welch_F = unname(w$statistic),
+             df1 = unname(w$parameter[1]), df2 = unname(w$parameter[2]),
+             p_value = signif(w$p.value, 3))
+}))
+knitr::kable(by_year_e, digits = 2, caption = "Welch's ANOVA within each year")
+
+# (ii) Season effect adjusted for year (system growth)
+adjusted_model_e <- lm(cnt ~ season + yr, data = dailyData)
+anova_adj_e <- anova(adjusted_model_e)
+partial_eta_e <- anova_adj_e[["Sum Sq"]][1] /
+  (anova_adj_e[["Sum Sq"]][1] + anova_adj_e[["Sum Sq"]][3])
+
+# (iii) Autocorrelation-robust Wald test of the three season coefficients
+acf_e  <- acf(resid(adjusted_model_e), plot = FALSE)$acf[2]
+nw_e   <- newey_west(adjusted_model_e)
+season_terms <- grep("^season", nw_e$table$term)
+b_season <- nw_e$table$estimate[season_terms]
+wald_e   <- as.numeric(t(b_season) %*% solve(nw_e$vcov[season_terms, season_terms]) %*% b_season)
+wald_p_e <- pchisq(wald_e, df = length(season_terms), lower.tail = FALSE)
+c(partial_eta_sq = partial_eta_e, lag1_acf = acf_e, wald_chisq = wald_e, wald_p = wald_p_e)
+```
+
+**What this code does:** it checks whether the season result could be an artefact of three things.
+
+- **(i) Pooling the years:** it reruns Welch's ANOVA separately for 2011 and 2012.
+- **(ii) System growth:** it fits a model with season **and** year, and reports **partial eta-squared**, the share of variation explained by season once growth is removed.
+- **(iii) Autocorrelation:** it tests all three season effects together with a Wald test that uses **Newey-West** standard errors.
+
+**What it shows:** the season effect is highly significant **within each year** (F = `r round(by_year_e$welch_F[1], 1)` in 2011 and `r round(by_year_e$welch_F[2], 1)` in 2012, both p < 0.001). After adjusting for year, it gets **larger** (partial η² = **`r round(partial_eta_e, 2)`**), because year-to-year growth was hiding part of the seasonal pattern. The residuals are autocorrelated (lag-1 r = `r round(acf_e, 2)`), but the Newey-West Wald test is still overwhelming (χ²(3) = **`r round(wald_e, 1)`**, p < 0.001). The season conclusion is therefore robust to all three concerns.
+
+## E5c. Deeper analysis: pairwise gaps, monthly shape, user types and temperature
+
+```{r e5c, fig.width = 9, fig.height = 5}
+# (a) Pairwise differences as a forest plot: which gaps are real?
+posthoc_plot_e <- games_howell(dailyData$cnt, dailyData$season)
+posthoc_plot_e$pair <- factor(paste(posthoc_plot_e$group2, "vs", posthoc_plot_e$group1),
+                              levels = rev(paste(posthoc_plot_e$group2, "vs",
+                                                 posthoc_plot_e$group1)))
+plot_e_forest <- ggplot(posthoc_plot_e,
+                        aes(mean_diff, pair, colour = significant)) +
+  geom_vline(xintercept = 0, colour = col_grey, linetype = "dashed") +
+  geom_errorbarh(aes(xmin = ci_lower, xmax = ci_upper), height = 0.2, linewidth = 1) +
+  geom_point(size = 4) +
+  geom_text(aes(label = scales::comma(round(mean_diff))), vjust = -1.1,
+            size = 3.9, show.legend = FALSE) +
+  scale_colour_manual(values = c("yes" = col_main, "no" = col_grey),
+                      labels = c("yes" = "Significant", "no" = "Not significant"),
+                      name = NULL) +
+  scale_x_continuous(labels = scales::comma) +
+  labs(title = "E4. Pairwise season differences (Games-Howell, 95% CI)",
+       subtitle = "Intervals crossing zero = no significant difference",
+       x = "Difference in mean daily rentals", y = NULL)
+show_and_save(plot_e_forest, "E4_pairwise_forest.png", width = 9, height = 5)
+
+# (b) Monthly profile: the shape of seasonality inside the seasons
+monthly_e <- dailyData %>% group_by(yr, mnth) %>%
+  summarise(mean_cnt = mean(cnt), se = sd(cnt) / sqrt(n()), .groups = "drop")
+plot_e_month <- ggplot(monthly_e, aes(as.integer(mnth), mean_cnt,
+                                      colour = yr, fill = yr, group = yr)) +
+  annotate("rect", xmin = c(0.5, 11.5), xmax = c(3.5, 12.5), ymin = -Inf, ymax = Inf,
+           fill = "#EAF2FA") +                                      # winter months
+  geom_ribbon(aes(ymin = mean_cnt - 1.96 * se, ymax = mean_cnt + 1.96 * se),
+              alpha = 0.2, colour = NA) +
+  geom_line(linewidth = 1.3) + geom_point(size = 2.5) +
+  scale_x_continuous(breaks = 1:12, labels = month.abb) +
+  scale_y_continuous(labels = scales::comma) +
+  scale_colour_manual(values = c("2011" = col_accent, "2012" = col_main)) +
+  scale_fill_manual(values = c("2011" = col_accent, "2012" = col_main)) +
+  labs(title = "E5. Mean daily rentals by month (95% CI band)",
+       subtitle = "Shaded columns = winter months; the same seasonal curve repeats each year",
+       x = "Month", y = "Mean rentals per day", colour = "Year", fill = "Year")
+show_and_save(plot_e_month, "E5_monthly_profile.png", width = 10, height = 5.5)
+
+# (c) Seasonality by user type: who is more seasonal, leisure or commuters?
+#     Seasonal index = season mean / overall mean (1.0 = average demand).
+season_index_e <- dailyData %>%
+  group_by(season) %>%
+  summarise(casual = mean(casual), registered = mean(registered), .groups = "drop") %>%
+  mutate(casual = casual / mean(dailyData$casual),
+         registered = registered / mean(dailyData$registered)) %>%
+  pivot_longer(-season, names_to = "user_type", values_to = "index")
+print(season_index_e)
+omega_by_user_e <- sapply(c("casual", "registered"), function(v)
+  anova_effect_sizes(aov(dailyData[[v]] ~ dailyData$season))$omega_squared)
+print(round(omega_by_user_e, 3))
+
+plot_e_index <- ggplot(season_index_e, aes(season, index, fill = user_type)) +
+  geom_hline(yintercept = 1, colour = "grey30", linetype = "dashed") +
+  geom_col(position = position_dodge(width = 0.75), width = 0.7) +
+  geom_text(aes(label = sprintf("%.2f", index)),
+            position = position_dodge(width = 0.75), vjust = -0.4, size = 3.9) +
+  scale_fill_manual(values = user_cols, name = "User type",
+                    labels = c(casual = "Casual", registered = "Registered")) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+  labs(title = "E6. Seasonal index by user type",
+       subtitle = "1.00 = that group's average day; casual (leisure) riders swing far more",
+       x = "Season", y = "Season mean / overall mean")
+show_and_save(plot_e_index, "E6_seasonal_index_user_type.png", width = 9, height = 5.2)
+
+# (d) Is "season" just temperature? Nested models: how much of the season
+#     effect remains once temperature (with a curve term) is held constant?
+season_partial_eta <- function(extra) {
+  full    <- lm(as.formula(paste("cnt ~ season + yr", extra)), data = dailyData)
+  reduced <- lm(as.formula(paste("cnt ~ yr", extra)), data = dailyData)
+  ss_season <- deviance(reduced) - deviance(full)
+  c(partial_eta_sq = ss_season / (ss_season + deviance(full)),
+    F = anova(reduced, full)$F[2], p = anova(reduced, full)$`Pr(>F)`[2],
+    R2_full = summary(full)$r.squared)
+}
+temp_control_e <- rbind(
+  "Season + year"                     = season_partial_eta(""),
+  "Season + year + temperature"       = season_partial_eta("+ temp_c"),
+  "Season + year + temperature curve" = season_partial_eta("+ temp_c + I(temp_c^2)"))
+print(round(temp_control_e, 4))
+temp_model_e <- lm(cnt ~ season + yr + temp_c + I(temp_c^2), data = dailyData)
+print(round(coef(temp_model_e), 1))
+```
+
+**What this code does:**
+
+- **(a)** Draws the Games-Howell results as a **forest plot**, so the size and uncertainty of every pairwise gap is visible.
+- **(b)** Plots **mean daily rentals for each month**, with 95% CI bands, separately for each year.
+- **(c)** Calculates a **seasonal index** (season mean ÷ overall mean) for casual and registered users, to see which group is more seasonal.
+- **(d)** Tests whether "season" is **just temperature**. It compares models with and without season, first without temperature, then with temperature and a curve term (temperature²), and reports how much of the season effect remains.
+
+**What it shows:**
+
+- **Forest plot (E4):** five of the six season pairs differ; only Spring vs Autumn crosses zero.
+- **Monthly profile (E5):** demand climbs from January, peaks around June–September and falls from November, with the same curve in both years. Seasonality is a smooth cycle, so four seasons are a simplification of a monthly pattern.
+- **User type (E6):** casual (leisure) riders are far more seasonal than registered (commuter) riders. In winter, casual demand falls to **`r sprintf("%.2f", season_index_e$index[season_index_e$season == "Winter" & season_index_e$user_type == "casual"])`** of its average, vs **`r sprintf("%.2f", season_index_e$index[season_index_e$season == "Winter" & season_index_e$user_type == "registered"])`** for registered users. Commuting is a necessity and holds up in winter; leisure trips are optional and depend on the weather. This matches the commute vs leisure distinction in [2], [11].
+- **Season vs temperature:** adding temperature cuts the season effect from partial η² = **`r round(temp_control_e[1, "partial_eta_sq"], 2)`** to **`r round(temp_control_e[3, "partial_eta_sq"], 2)`**, so temperature explains **most, but not all,** of the seasonal pattern. The remaining effect is still significant (F = `r round(temp_control_e[3, "F"], 1)`, p < 0.001). At the same temperature, Autumn has the most rentals, which suggests non-weather factors such as daylight, university terms and established commuting habits also matter. This supports treating season as a proxy for several causes [10].
+
+## E6. Interpretation
+
+```{r e6}
+lowest  <- group_stats_e$mean_cnt[which.min(group_stats_e$mean_cnt)]
+highest <- group_stats_e$mean_cnt[which.max(group_stats_e$mean_cnt)]
+pct_e   <- 100 * (highest / lowest - 1)
+```
+
+**What this code does:** it finds the highest and lowest seasonal means and the percentage gap between them.
+
+**Practical significance:** an average Summer day has **`r round(pct_e)`%** more rentals than an average Winter day, which is **more than double**. Season explains about a third of all variation in daily demand. That is far larger than the working/non-working difference in Section D (g ≈ 0.13), so **season is a key driver** for fleet sizing, staffing and maintenance planning. For example, major maintenance and storage of spare bikes are best scheduled in winter, and full availability is needed from spring to autumn.
+
+**Context and literature:** the season effect overlaps with temperature (Section C), because winter days are cold, and with daylight hours. This agrees with the strong seasonal and temperature effects reported by Bean et al. [3] and Eren and Uz [2]. E2 shows the same ranking in both 2011 and 2012, so the pattern is not caused by system growth.
+
+**Limitations:** serial correlation was tested and handled in E5b, and the conclusion holds. The data cover one city over two years of a growing system, which limits generalisation. Season also bundles together temperature, daylight and school holidays, so it is best seen as a proxy for several underlying causes rather than a cause in itself.
+
+---
+
+# Session information
+
+```{r session}
+sessionInfo()
+```
+
+This records the R version and package versions used, so the analysis can be reproduced exactly.
+
+---
+
+# References
+
+[1] H. Fanaee-T and J. Gama, "Event labeling combining ensemble detectors and background knowledge," *Progress in Artificial Intelligence*, vol. 2, no. 2–3, pp. 113–127, 2014, doi: 10.1007/s13748-013-0040-3.
+
+[2] E. Eren and V. E. Uz, "A review on bike-sharing: The factors affecting bike-sharing demand," *Sustainable Cities and Society*, vol. 54, Art. no. 101882, 2020, doi: 10.1016/j.scs.2019.101882.
+
+[3] R. Bean, D. Pojani, and J. Corcoran, "How does weather affect bikeshare use? A comparative analysis of forty cities across climate zones," *Journal of Transport Geography*, vol. 95, Art. no. 103155, 2021, doi: 10.1016/j.jtrangeo.2021.103155.
+
+[4] S. R. Midway, "Principles of effective data visualization," *Patterns*, vol. 1, no. 9, Art. no. 100141, 2020, doi: 10.1016/j.patter.2020.100141.
+
+[5] E. van den Heuvel and Z. Zhan, "Myths about linear and monotonic associations: Pearson's r, Spearman's rho, and Kendall's tau," *The American Statistician*, vol. 76, no. 1, pp. 44-52, 2022, doi: 10.1080/00031305.2021.2004922.
+
+[6] D. Curtis, "Welch's t test is more sensitive to real world violations of distributional assumptions than Student's t test but logistic regression is more robust than either," *Statistical Papers*, vol. 65, no. 6, pp. 3981-3989, 2024, doi: 10.1007/s00362-024-01531-7.
+
+[7] D. Iacobucci, D. L. Popovich, S. Moon, and S. Roman, "How to calculate, use, and report variance explained effect size indices and not die trying," *Journal of Consumer Psychology*, vol. 33, no. 1, pp. 45-61, 2023, doi: 10.1002/jcpy.1292.
+
+[8] K. Kim, "Discovering spatiotemporal usage patterns of a bike-sharing system by type of pass: A case study from Seoul," *Transportation*, vol. 51, no. 4, pp. 1373-1407, 2024, doi: 10.1007/s11116-023-10371-7.
+
+[9] F. Crameri, G. E. Shephard, and P. J. Heron, "The misuse of colour in science communication," *Nature Communications*, vol. 11, Art. no. 5444, 2020, doi: 10.1038/s41467-020-19160-7.
+
+[10] I. Villarrasa-Sapiña, J.-L. Toca-Herrera, M. Pellicer-Chenoll, K. Taczanowska, P. Rueda, and J. Devís-Devís, "Effects of meteorology on bike-sharing: Cases of 13 cities using non-linear analyses," *Cities*, vol. 155, Art. no. 105457, 2024, doi: 10.1016/j.cities.2024.105457.
+
+[11] K. Wang, X. Yan, Z. Zhu, and X. Chen, "Understanding bike-sharing usage patterns of members and casual users: A case study in New York City," *Travel Behaviour and Society*, vol. 36, Art. no. 100793, 2024, doi: 10.1016/j.tbs.2024.100793.
+
+[12] M. Delacre, C. Leys, Y. L. Mora, and D. Lakens, "Taking parametric assumptions seriously: Arguments for the use of Welch's F-test instead of the classical F-test in one-way ANOVA," *International Review of Social Psychology*, vol. 32, no. 1, 2019, doi: 10.5334/irsp.198.
+
+[13] J. Ho, T. Tumkaya, S. Aryal, H. Choi, and A. Claridge-Chang, "Moving beyond P values: Data analysis with estimation graphics," *Nature Methods*, vol. 16, no. 7, pp. 565-566, 2019, doi: 10.1038/s41592-019-0470-3.
+
+[14] G. A. Rousselet, C. R. Pernet, and R. R. Wilcox, "The percentile bootstrap: A primer with step-by-step instructions in R," *Advances in Methods and Practices in Psychological Science*, vol. 4, no. 1, 2021, doi: 10.1177/2515245920911881.
+
+[15] University of Wales Trinity Saint David, "Summary table of common tests," ACCA7022 module lecture slides, 2026.
+
+[16] C. R. Brydges, "Effect size guidelines, sample size calculations, and statistical power in gerontology," *Innovation in Aging*, vol. 3, no. 4, Art. no. igz036, 2019, doi: 10.1093/geroni/igz036.
+
+[17] W. K. Newey and K. D. West, "A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix," *Econometrica*, vol. 55, no. 3, pp. 703-708, 1987. (Original method paper.)
